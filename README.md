@@ -34,9 +34,26 @@ Start a new agent session afterwards and work as usual.
 | You ask for something small | Policy: just do it |
 | A command is destructive or reads a secrets file | Hook: asks you to confirm |
 | Code changed but no check passed | Hook: reminds the agent once |
+| Interface changed but was not viewed in a browser | Hook: reminds the agent once |
 
 Research favours free and open-source options, provided they are maintained,
 suitably licensed and have no known unresolved vulnerabilities.
+
+## Personal preferences (optional)
+
+Put Markdown files in `~/.adif/preferences/`. They stay on your computer, and
+updates and uninstall leave them alone. Each is limited to 4,000 characters.
+
+| File | Used for |
+|---|---|
+| `general.md` | Every project: language, how you phrase requests, what to favour |
+| `ui.md` | Web interfaces |
+| `ui-bagisto.md` | Projects with `packages/Webkul` or a `bagisto/*` dependency |
+| `ui-app.md` | Desktop and mobile apps (Cargo, Tauri, Electron, Expo, Flutter) |
+
+ADIF picks the UI file from the project's contents. When you start the agent in a
+parent folder, it follows the files being worked on (Claude Code only). A project's
+own `DESIGN.md` takes precedence.
 
 ## Supported agents
 
@@ -66,8 +83,8 @@ in the meantime.
 ## Privacy
 
 ADIF has no server, account, API key, telemetry or runtime dependencies. Hooks run
-locally and make no network requests. Session state holds only whether code changed
-since the last check, and is deleted after seven days.
+locally and make no network requests. Session state holds only whether code or UI
+changed since the last check and which UI style applies, and is deleted after seven days.
 
 ## Development
 

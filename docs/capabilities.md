@@ -23,7 +23,9 @@ sandbox**. A script that deletes files, for example, is not detected.
   - `disableAllHooks` turns the hooks off; `adif doctor` reports it.
   - The hook command contains the path of the Node.js that ran `adif install`. If
     that version is removed, run `adif install` again.
-  - The QA reminder appears only in projects where ADIF recognises a check.
+  - The test reminder appears only in projects where ADIF recognises a check.
+  - The browser reminder recognises web file types and browser MCP tools. It cannot
+    tell whether the right page was viewed, and native UI code (such as Rust) is not covered.
 
 ## Codex CLI: experimental
 
