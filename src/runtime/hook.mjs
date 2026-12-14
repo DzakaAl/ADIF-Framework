@@ -8,6 +8,7 @@ import { assess, commandOf, commandsIn } from './guard.mjs';
 import { describeNote, loadNote, saveNote } from './notes.mjs';
 import { packagesIn, reviewPackages } from './packages.mjs';
 import { ADIF_HOME, detectUi, findRepository, generalPreferences, uiPreferences } from './preferences.mjs';
+import { contextSize } from './transcript.mjs';
 import { isPlanFile, reviewDelegation } from './team.mjs';
 import { describeProject, detectProject } from './project.mjs';
 import { findSecretInPrompt, redact } from './secrets.mjs';
@@ -18,6 +19,7 @@ const CODE = /\.(m?[jt]sx?|c[jt]s|vue|svelte|astro|py|php|rb|go|rs|java|kts?|sca
 const UI = /\.(css|scss|sass|less|html|[jt]sx|vue|svelte|astro|blade\.php)$/i;
 const TEST_FILE = /\.(test|spec|stories)\.\w+$/i;
 const BROWSER = /^mcp__.*(chrome|browser|playwright|puppeteer|viewport)/i;
+const LARGE_CONTEXT = 200_000;
 const ALLOW_SECRET = 'adif:allow';
 const CHECK = /^((npm|pnpm|yarn|bun)( run)? (test|t|lint|build|check|type-?check)\b|(npx |pnpm exec |bunx |uv run |poetry run |python3? -m |bundle exec )?(\.?\/?(vendor|node_modules\/\.)\/?bin\/)?(jest|vitest|playwright|mocha|tsc|eslint|biome|pytest|unittest|ruff|mypy|rspec|phpunit|pest|phpstan)\b|node --test\b|(go|cargo|dotnet|deno|swift|flutter|mix) (test|vet|check|build|clippy)\b|php artisan test\b|composer test\b|(mvn|\.?\/?mvnw|gradle|\.?\/?gradlew) .*\b(test|check|verify|build)\b|make (test|check|lint|build)\b)/;
 
@@ -102,6 +104,7 @@ const describeContext = (cwd, kind) => {
 const handlers = {
   SessionStart({ session_id, cwd, source }) {
     pruneState();
+    if (session_id && source === 'compact') writeState(session_id, { ...readState(session_id), large: undefined });
     const kind = detectUi(cwd);
     const ui = uiPreferences(kind, cwd);
     if (session_id && (ui || readState(session_id).ui)) writeState(session_id, { ...readState(session_id), ui: ui ? kind : undefined });
@@ -113,7 +116,7 @@ const handlers = {
     return additionalContext ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } } : null;
   },
 
-  UserPromptSubmit({ session_id, prompt }) {
+  UserPromptSubmit({ session_id, prompt, transcript_path }) {
     if (typeof prompt !== 'string') return null;
     const secret = prompt.includes(ALLOW_SECRET) ? null : findSecretInPrompt(prompt);
     if (secret) {
@@ -122,8 +125,18 @@ const handlers = {
         reason: `ADIF: pesan ini tidak dikirim karena tampaknya berisi kredensial (${secret}). Simpan di file .env, lalu sebutkan nama variabelnya saja. Jika memang sengaja, kirim ulang dengan menambahkan ${ALLOW_SECRET}.\nThis message was not sent because it seems to contain a credential. Put it in .env and mention only the variable name, or resend with ${ALLOW_SECRET} if intended.`,
       };
     }
-    if (session_id) writeState(session_id, { ...readState(session_id), request: redact(prompt).slice(0, 400) });
-    return null;
+    if (!session_id) return null;
+    const state = { ...readState(session_id), request: redact(prompt).slice(0, 400) };
+    const size = state.large ? 0 : contextSize(transcript_path);
+    if (size > LARGE_CONTEXT) state.large = true;
+    writeState(session_id, state);
+    if (size <= LARGE_CONTEXT) return null;
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'UserPromptSubmit',
+        additionalContext: `ADIF: this conversation holds about ${Math.round(size / 1000)}k tokens, and every step reads them again. Only if this message starts a task unrelated to the conversation so far, end your reply with one sentence suggesting that the user start the next task in a new session with /clear. Otherwise do not mention this.`,
+      },
+    };
   },
 
   async PreToolUse({ session_id, tool_name, tool_input, cwd }, agent) {

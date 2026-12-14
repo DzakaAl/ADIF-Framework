@@ -74,3 +74,18 @@ test('tests run through lerd count as a check', () => {
   send({ hook_event_name: 'PostToolUse', tool_name: 'mcp__lerd__exec', tool_input: { action: 'vendor_run', bin: 'pest', args: [] } });
   assert.equal(send(stop('ok')), null);
 });
+
+test('a large conversation is mentioned once, and again after compaction', () => {
+  const { base, send, context } = setup();
+  const transcript = path.join(base, 't.jsonl');
+  const line = (tokens, extra = {}) => `${JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 2, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0 } }, ...extra })}\n`;
+  const say = { ...ask('halo'), transcript_path: transcript };
+  assert.equal(send(say), null, 'no transcript yet');
+  fs.writeFileSync(transcript, line(150000) + line(900000, { isSidechain: true }));
+  assert.equal(send(say), null);
+  fs.appendFileSync(transcript, `${'x'.repeat(600000)}\n${line(250000)}{"type":"user"}\n`);
+  assert.match(context(say), /250k tokens/);
+  assert.equal(send(say), null);
+  send(start('compact'));
+  assert.match(context(say), /250k tokens/);
+});
