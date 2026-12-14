@@ -1,0 +1,12 @@
+{
+  "name": "adif-framework",
+  "version": "0.1.0",
+  "description": "A global engineering-discipline layer for the coding agents you already use",
+  "type": "module",
+  "bin": { "adif": "bin/adif.mjs" },
+  "files": ["bin", "src", "policy", "docs/capabilities.md"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test" },
+  "keywords": ["claude-code", "codex", "coding-agent", "hooks", "cli"],
+  "repository": { "type": "git", "url": "git+https://github.com/DzakaAl/ADIF-Framework-AI.git" }
+}
