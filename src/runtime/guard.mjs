@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish']);
-const WRAPPERS = new Set(['sudo', 'env', 'command', 'nohup', 'time', 'exec', 'doas', 'builtin']);
+const WRAPPERS = new Set(['sudo', 'env', 'command', 'nohup', 'time', 'exec', 'doas', 'builtin', 'npx', 'bunx']);
 const SQL_CLIENTS = new Set(['psql', 'mysql', 'mariadb', 'sqlite3', 'sqlcmd']);
 // Commands that name a secret file without revealing what is inside it.
 const NAME_ONLY = new Set(['ls', 'test', '[', '[[', 'echo', 'printf', 'stat', 'find', 'touch', 'rm', 'source', '.', 'chmod']);
@@ -48,15 +48,17 @@ export function parse(text) {
     if (current.words.length) commands.push(current);
     current = { words: [], piped, input: '' };
   };
+  // `NAME=$(...)` captures output instead of showing it.
   const substitute = (i) => {
+    const captured = /^\w+=/.test(word ?? '') && current.words.every((w) => /^(export|local|\w+=.*)$/.test(w));
     if (text[i] === '`') {
       const close = text.indexOf('`', i + 1);
       const end = close < 0 ? text.length : close;
-      nested.push(text.slice(i + 1, end));
+      nested.push({ body: text.slice(i + 1, end), captured });
       return end;
     }
     const { body, end } = readSubstitution(text, i + 2);
-    nested.push(body);
+    nested.push({ body, captured });
     return end;
   };
   const startsSubstitution = (i) => text[i] === '`' || (text[i] === '$' && text[i + 1] === '(');
@@ -101,7 +103,7 @@ export function parse(text) {
           for (let j = 0; j < body.length; j++) {
             if (body.startsWith('$(', j)) {
               const found = readSubstitution(body, j + 2);
-              nested.push(found.body);
+              nested.push({ body: found.body, captured: false });
               j = found.end;
             }
           }
@@ -124,7 +126,8 @@ export function parse(text) {
   return { commands, nested };
 }
 
-function stripWrappers(words) {
+/** Removes prefixes such as `sudo`, `npx` and `NAME=value`. */
+export function stripWrappers(words) {
   let i = 0;
   while (i < words.length) {
     if (/^\w+=/.test(words[i]) || /^[{!]$|^(then|do|else|if|while)$/.test(words[i])) i++;
@@ -149,6 +152,32 @@ function isBroadDelete(target, cwd) {
   return !resolved.startsWith(path.resolve(cwd) + path.sep);
 }
 
+const PRODUCTION = /^--(prod|production)$/;
+const TEST_NETWORK = /testnet|sepolia|goerli|holesky|amoy|fuji|devnet|localhost|127\.0\.0\.1|anvil/i;
+
+// Deployments, database resets and transactions that cost money.
+function assessProduction(name, args) {
+  const [sub] = args;
+  if (['vercel', 'vc', 'netlify'].includes(name) && (args.some((a) => PRODUCTION.test(a)) || ['promote', 'rollback'].includes(sub) || args.includes('--target=production')))
+    return 'this changes the production deployment';
+  if ((name === 'wrangler' || name === 'fly' || name === 'flyctl' || name === 'firebase') && sub === 'deploy' && !args.includes('--dry-run'))
+    return 'this deploys to a live environment';
+  if (['npm', 'pnpm', 'yarn', 'bun'].includes(name)) {
+    const script = args.find((a) => !a.startsWith('-') && a !== 'run');
+    if (/^(deploy|release)(:(prod|production|mainnet|live))?$/.test(script ?? '')) return `the "${script}" script may publish to a live environment`;
+  }
+  if (args.some((a) => /^(migrate:(fresh|refresh|reset)|db:wipe)$/.test(a)) && /^(php.*|artisan|sail|lerd|docker|docker-compose|podman)$/.test(name) && !args.includes('--env=testing'))
+    return 'this erases the whole database';
+  if (name === 'prisma' && sub === 'migrate' && args[1] === 'reset') return 'this erases the whole database';
+  if (name === 'supabase' && sub === 'db' && (args[1] === 'push' || args.includes('--linked'))) return 'this changes the linked Supabase database';
+  if (name === 'kubectl' && sub === 'delete') return 'this deletes resources from a cluster';
+  const sends = (name === 'forge' && args.includes('--broadcast')) || (name === 'cast' && sub === 'send') ||
+    (name === 'solana' && (sub === 'transfer' || (sub === 'program' && args[1] === 'deploy'))) ||
+    (name === 'anchor' && sub === 'deploy') || (['hardhat', 'truffle'].includes(name) && args.some((a) => /mainnet/i.test(a)));
+  if (sends && !args.some((a) => TEST_NETWORK.test(a))) return 'this may send a real blockchain transaction that costs money';
+  return null;
+}
+
 function assessGit(args) {
   let i = 0;
   while (args[i]?.startsWith('-')) i += ['-C', '-c', '--git-dir', '--work-tree'].includes(args[i]) ? 2 : 1;
@@ -167,7 +196,27 @@ function assessGit(args) {
   return null;
 }
 
-function assessCommand({ words, piped, input }, cwd) {
+const SENSITIVE = /KEY|SECRET|TOKEN|PASS|PWD|PRIVATE|CREDENTIAL|MNEMONIC|SEED|AUTH|DSN|DATABASE|DB_URL|REDIS_URL|WEBHOOK/;
+
+// Reads that show only names, counts or masked values.
+function hidesValues(name, args) {
+  if (name === 'wc') return true;
+  if (name === 'grep' && args.some((a) => /^-[a-zA-Z]*[qcl]/.test(a) || a === '--quiet' || a === '--count')) return true;
+  if (name === 'grep' && args.some((a) => /^-[a-zA-Z]*o/.test(a)) && args.some((a) => /^\^\[A-Z[^=.]*=?$/.test(a))) return true;
+  if (name === 'grep' && !args.some((a) => /^-[a-zA-Z]*[vefAB]|^--(invert|regexp|file|after|before|context)|^-\d|^-[a-zA-Z]*C/.test(a))) {
+    const pattern = args.find((a) => !a.startsWith('-')) ?? '';
+    const names = pattern.match(/[A-Z][A-Z0-9_]{3,}/g) ?? [];
+    const covered = pattern.split('|').every((part) => /[A-Z][A-Z0-9_]{3,}/.test(part));
+    return names.length > 0 && covered && names.every((n) => !n.endsWith('_') && !SENSITIVE.test(n));
+  }
+  if (name === 'cut') return args.some((a) => /^-d=?$/.test(a)) && (args.includes('-f1') || args.join(' ').includes('-f 1'));
+  if (name === 'sed' && args.some((a) => /^-i|^--in-place/.test(a))) return true;
+  if (name === 'sed') return args.some((a) => /^s(.)=\.[*+]\1=?[^\\&]*\1g?$/.test(a));
+  if (name === 'awk') return args.includes('-F=') && args.some((a) => /^\{\s*print \$1\s*\}$/.test(a));
+  return false;
+}
+
+function assessCommand({ words, piped, input }, cwd, hidden) {
   const [program, ...args] = stripWrappers(words);
   if (!program) return null;
   const name = path.posix.basename(program);
@@ -196,33 +245,69 @@ function assessCommand({ words, piped, input }, cwd) {
   if (name === 'gh' && args[0] === 'repo' && args[1] === 'delete') return 'this deletes a GitHub repository';
   if (name === 'docker' && args.includes('prune') && args.includes('--volumes')) return 'this deletes Docker volumes';
 
-  if (NAME_ONLY.has(name)) return null;
+  const production = assessProduction(name, args);
+  if (production) return production;
+
+  if (hidden || NAME_ONLY.has(name) || hidesValues(name, args)) return null;
   const sources = name === 'cp' || name === 'mv' ? args.slice(0, -1) : args;
   if (sources.some((a, i) => isSecretPath(a) && !/^--?env-file$/.test(sources[i - 1] ?? '')))
     return 'this reads a file that usually contains secrets';
   return null;
 }
 
-function assessShell(text, cwd, depth = 0) {
+// Fills in variables the same command line assigned from plain values, so
+// `T=/tmp/x; rm -rf "$T"` is judged by its real target. Others stay as they are.
+function expand(word, variables) {
+  return word.replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => variables.get(a ?? b) ?? all);
+}
+
+function assessShell(text, cwd, depth = 0, hidden = false) {
   if (depth > 5) return null;
   const { commands, nested } = parse(text);
+  const variables = new Map();
   for (const command of commands) {
-    const reason = assessCommand(command, cwd);
+    const words = command.words.map((word) => expand(word, variables));
+    const assigned = words[0] === 'export' ? words.slice(1) : words;
+    if (assigned.every((word) => /^\w+=/.test(word))) {
+      for (const word of assigned) variables.set(word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1));
+      continue;
+    }
+    const reason = assessCommand({ ...command, words }, cwd, hidden);
     if (reason) return reason;
   }
-  for (const inner of nested) {
-    const reason = assessShell(inner, cwd, depth + 1);
+  for (const { body, captured } of nested) {
+    const reason = assessShell(body, cwd, depth + 1, hidden || captured);
     if (reason) return reason;
   }
   return null;
 }
 
+/** Every simple command in a command line, including `bash -c` and $(...) bodies. */
+export function commandsIn(text, depth = 0) {
+  if (depth > 5) return [];
+  const { commands, nested } = parse(text);
+  return [...commands.flatMap(({ words }) => {
+    const stripped = stripWrappers(words);
+    const at = SHELLS.has(path.posix.basename(stripped[0] ?? '')) ? stripped.findIndex((a) => /^-[a-z]*c$/.test(a)) : -1;
+    return at > 0 && stripped[at + 1] ? commandsIn(stripped[at + 1], depth + 1) : stripped.length ? [stripped] : [];
+  }), ...nested.flatMap(({ body }) => commandsIn(body, depth + 1))];
+}
+
+/** The shell command a tool call amounts to, or '' when it is not a command. */
+export function commandOf(toolName, input) {
+  if (toolName === 'Bash') return typeof input?.command === 'string' ? input.command : '';
+  if (toolName !== 'mcp__lerd__exec') return '';
+  const args = (Array.isArray(input?.args) ? input.args : []).map((a) => `'${String(a).replace(/'/g, "'\\''")}'`).join(' ');
+  const program = { artisan: 'php artisan', composer: 'composer', vendor_run: `vendor/bin/${String(input?.bin ?? '').replace(/[^\w-]/g, '')}` }[input?.action];
+  return program ? `${program} ${args}`.trim() : '';
+}
+
 /** Returns why a tool call needs confirmation, or null when it does not. */
 export function assess(toolName, toolInput, cwd) {
-  if (!toolInput || typeof toolInput !== 'object') return null;
-  if (toolName === 'Bash') {
-    return typeof toolInput.command === 'string' ? assessShell(toolInput.command, cwd) : null;
-  }
+  if (typeof toolName !== 'string' || !toolInput || typeof toolInput !== 'object') return null;
+  const command = commandOf(toolName, toolInput);
+  if (command) return assessShell(command, cwd);
+  if (toolName === 'Bash' || toolName.startsWith('mcp__')) return null;
   const file = toolInput.file_path ?? toolInput.notebook_path ?? toolInput.path;
   return typeof file === 'string' && isSecretPath(file) ? 'this file usually contains secrets' : null;
 }
