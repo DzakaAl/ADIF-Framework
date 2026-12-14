@@ -7,7 +7,7 @@ const MARKER = '<!-- Managed by ADIF.';
 const MATCHERS = {
   SessionStart: '',
   PreToolUse: 'Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep',
-  PostToolUse: 'Bash|Edit|Write|MultiEdit',
+  PostToolUse: ['Bash|Edit|Write|MultiEdit', 'mcp__.*(chrome|browser|playwright|puppeteer|viewport).*'],
   Stop: '',
 };
 

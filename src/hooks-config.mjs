@@ -38,8 +38,8 @@ export function addHooks(text, file, matchers, command) {
   const config = withoutOurHooks(before);
   config.hooks ??= {};
   for (const [event, matcher] of Object.entries(matchers)) {
-    const group = { ...(matcher && { matcher }), hooks: [{ type: 'command', command, timeout: 10 }] };
-    config.hooks[event] = [...(config.hooks[event] ?? []), group];
+    const groups = [matcher].flat().map((value) => ({ ...(value && { matcher: value }), hooks: [{ type: 'command', command, timeout: 10 }] }));
+    config.hooks[event] = [...(config.hooks[event] ?? []), ...groups];
   }
   return isDeepStrictEqual(before, config) ? text : `${JSON.stringify(config, null, indentOf(text))}\n`;
 }
