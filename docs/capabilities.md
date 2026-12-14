@@ -59,7 +59,19 @@ the lead sent it back, QA passed the second version, and the lead reported.
 - QA has no edit tools, but it can run shell commands, so it is not strictly read-only.
 - If a member is cut off, for example by a usage limit, test reminders pause for up to
   two hours in that session.
-- Token savings have not been measured.
+- **Cost, measured once** (2026-12-14, Opus lead, Sonnet worker and QA): a new CLI of
+  about 220 lines plus tests, from plan through approval to final report.
+
+  | | Team | Opus alone |
+  |---|---|---|
+  | Cost reported by Claude Code | $1.08 | $0.71 |
+  | Time after approval | 146 s | 84 s |
+  | Opus calls | 8 | 5 |
+  | Own tests passing | 30 of 30 | 20 of 20 |
+
+  Both versions handled the same eleven manual checks correctly. A single run is not a
+  benchmark. Delegation can only pay off when it replaces many calls of the lead, such
+  as long edit-and-test cycles late in a large conversation. That case is not measured.
 - Codex model names are fixed in `src/team.mjs` and need updating when models change.
 
 ## Codex CLI: experimental

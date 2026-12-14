@@ -81,9 +81,11 @@ You <-  Lead: final report
 | Small chores | latest Haiku | GPT-6 Luna |
 
 The lead uses no tokens while a member works. Small changes are still done directly,
-because a separate plan and QA would cost more than the change. Whether the team is
-cheaper overall depends on the task and **has not been measured yet**. Each member uses
-tokens of its own, so watch your plan's limits.
+because a separate plan and QA would cost more than the change.
+
+**The team buys an independent check, not automatic savings.** In one small comparison
+it cost about 50% more than Opus working alone, with equally correct results. See the
+[measurement](docs/capabilities.md#orchestrator).
 
 ## Supported agents
 
