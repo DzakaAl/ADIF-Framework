@@ -15,6 +15,8 @@ const HELP = `ADIF ${version} - engineering discipline for the coding agents you
   adif install [--agent <id>] [--dry-run]   Integrate with installed agents
   adif status                               Show agents and what is integrated
   adif doctor                               Check that the integration works
+  adif enable package-check                 Check packages online before they are installed
+  adif disable package-check                Turn that off (default)
   adif uninstall [--agent <id>]             Remove ADIF and keep your own settings
 
 Agents: ${adapters.map((a) => `${a.id} (${a.support})`).join(', ')}
@@ -148,7 +150,7 @@ function uninstall(ctx, { agent }) {
   const last = !Object.keys(manifest.agents).length;
   applyChanges([...changes, { file: ctx.manifestFile, text: last ? null : `${JSON.stringify(manifest, null, 2)}\n` }]);
   for (const { file, text } of changes) if (text === null && path.basename(path.dirname(file)) === 'rules') removeEmptyDir(path.dirname(file));
-  if (last) for (const name of ['runtime', 'state']) fs.rmSync(path.join(ctx.root, name), { recursive: true, force: true });
+  if (last) for (const name of ['runtime', 'state', 'notes']) fs.rmSync(path.join(ctx.root, name), { recursive: true, force: true });
 
   log(`Removed from: ${active.map((a) => a.label).join(', ')}. Your own settings were kept.`);
   log(`Backups remain in ${path.join(ctx.root, 'backups')}`);
@@ -167,6 +169,17 @@ function status(ctx) {
     const state = manifest.agents[a.id] ? 'integrated' : isDetected(a, ctx) ? 'detected, not integrated' : 'not found';
     log(`${a.label}${agentVersion(a, ctx)}: ${state} (${a.support})`);
   }
+  log(`Package check: ${packageCheck(ctx) ? 'on' : 'off'}`);
+  return 0;
+}
+
+const packageCheck = (ctx) => JSON.parse(readText(path.join(ctx.root, 'config.json')) ?? '{}').packageCheck === true;
+
+function setFeature(ctx, name, on) {
+  if (name !== 'package-check') throw new Error('Choose a feature: package-check');
+  const file = path.join(ctx.root, 'config.json');
+  writeText(file, `${JSON.stringify({ ...JSON.parse(readText(file) ?? '{}'), packageCheck: on }, null, 2)}\n`);
+  log(on ? 'Package check is on. Names and versions of packages being installed are sent to deps.dev, Packagist and OSV.' : 'Package check is off.');
   return 0;
 }
 
@@ -190,9 +203,13 @@ export function main(argv) {
       options: { agent: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } },
     });
     if (values.version) { log(version); return 0; }
-    const [name] = positionals;
+    const [name, feature] = positionals;
     if (values.help || !name || name === 'help') { log(HELP); return 0; }
-    const command = { install, uninstall, status, doctor }[name];
+    const command = {
+      install, uninstall, status, doctor,
+      enable: (ctx) => setFeature(ctx, feature, true),
+      disable: (ctx) => setFeature(ctx, feature, false),
+    }[name];
     if (!command) throw new Error(`Unknown command "${name}". Run: adif --help`);
     return command(createContext(), values);
   } catch (error) {

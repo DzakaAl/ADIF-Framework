@@ -3,9 +3,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assess, parse } from './guard.mjs';
-import { ADIF_HOME, detectUi, generalPreferences, uiPreferences } from './preferences.mjs';
+import { reviewCommit } from './commit.mjs';
+import { assess, commandOf, commandsIn } from './guard.mjs';
+import { describeNote, loadNote, saveNote } from './notes.mjs';
+import { packagesIn, reviewPackages } from './packages.mjs';
+import { ADIF_HOME, detectUi, findRepository, generalPreferences, uiPreferences } from './preferences.mjs';
 import { describeProject, detectProject } from './project.mjs';
+import { findSecretInPrompt, redact } from './secrets.mjs';
 
 const STATE_DIR = path.join(ADIF_HOME, 'state');
 const STATE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
@@ -13,6 +17,7 @@ const CODE = /\.(m?[jt]sx?|c[jt]s|vue|svelte|astro|py|php|rb|go|rs|java|kts?|sca
 const UI = /\.(css|scss|sass|less|html|[jt]sx|vue|svelte|astro|blade\.php)$/i;
 const TEST_FILE = /\.(test|spec|stories)\.\w+$/i;
 const BROWSER = /^mcp__.*(chrome|browser|playwright|puppeteer|viewport)/i;
+const ALLOW_SECRET = 'adif:allow';
 const CHECK = /^((npm|pnpm|yarn|bun)( run)? (test|t|lint|build|check|type-?check)\b|(npx |pnpm exec |bunx |uv run |poetry run |python3? -m |bundle exec )?(\.?\/?(vendor|node_modules\/\.)\/?bin\/)?(jest|vitest|playwright|mocha|tsc|eslint|biome|pytest|unittest|ruff|mypy|rspec|phpunit|pest|phpstan)\b|node --test\b|(go|cargo|dotnet|deno|swift|flutter|mix) (test|vet|check|build|clippy)\b|php artisan test\b|composer test\b|(mvn|\.?\/?mvnw|gradle|\.?\/?gradlew) .*\b(test|check|verify|build)\b|make (test|check|lint|build)\b)/;
 
 const stateFile = (session) =>
@@ -44,8 +49,32 @@ function changedFiles(tool, input) {
 
 const isUi = (file) => UI.test(file) && !TEST_FILE.test(file);
 
-const runsCheck = (tool, input) =>
-  tool === 'Bash' && parse(String(input.command ?? '')).commands.some(({ words }) => CHECK.test(words.join(' ')));
+const runsCheck = (command) => commandsIn(command).some((words) => CHECK.test(words.join(' ')));
+
+const readConfig = () => {
+  try { return JSON.parse(fs.readFileSync(path.join(ADIF_HOME, 'config.json'), 'utf8')) ?? {}; } catch { return {}; }
+};
+
+const preToolUse = (fields) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...fields } });
+
+// Claude can ask the user; Codex can only refuse.
+const confirm = (reason, agent) => preToolUse(agent === 'claude'
+  ? { permissionDecision: 'ask', permissionDecisionReason: `ADIF: ${reason}. Confirm that this is intended.` }
+  : { permissionDecision: 'deny', permissionDecisionReason: `ADIF: ${reason}. Use a safer alternative, or tell the user why it is needed so they can run it themselves.` });
+
+const list = (items) => items.slice(0, 5).join('; ') + (items.length > 5 ? `; and ${items.length - 5} more` : '');
+
+function reviewDebug(session, debug) {
+  if (!session || !debug.length) return null;
+  const state = readState(session);
+  const seen = crypto.createHash('sha256').update(debug.join('\n')).digest('hex').slice(0, 16);
+  if (state.debug === seen) return null;
+  writeState(session, { ...state, debug: seen });
+  return preToolUse({
+    permissionDecision: 'deny',
+    permissionDecisionReason: `ADIF: this commit adds debug output: ${list(debug)}. Remove what was left by accident. If it is intentional, run the same commit again.`,
+  });
+}
 
 // Sends the UI style of the touched file's project when it differs from the last one sent.
 function uiContext(session, file, cwd) {
@@ -57,36 +86,55 @@ function uiContext(session, file, cwd) {
   const additionalContext = uiPreferences(kind, dir);
   if (!additionalContext) return null;
   writeState(session, { ...state, ui: kind });
-  return { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext } };
+  return preToolUse({ additionalContext });
 }
 
 const handlers = {
-  SessionStart({ session_id, cwd }) {
+  SessionStart({ session_id, cwd, source }) {
     pruneState();
     const kind = detectUi(cwd);
     const general = generalPreferences();
     const ui = uiPreferences(kind, cwd);
     if (session_id && (ui || readState(session_id).ui)) writeState(session_id, { ...readState(session_id), ui: ui ? kind : undefined });
-    const additionalContext = [describeProject(detectProject(cwd)), general && `User's working preferences:\n${general}`, ui].filter(Boolean).join('\n\n');
+    // Resumed and compacted sessions still have their own history.
+    const repository = findRepository(cwd);
+    const fresh = !['resume', 'compact'].includes(source);
+    const note = fresh ? describeNote(loadNote(repository ?? path.resolve(cwd), !repository)) : '';
+    const additionalContext = [describeProject(detectProject(cwd)), general && `User's working preferences:\n${general}`, ui, note].filter(Boolean).join('\n\n');
     return additionalContext ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } } : null;
   },
 
-  PreToolUse({ session_id, tool_name, tool_input, cwd }, agent) {
-    const reason = assess(tool_name, tool_input, cwd);
-    if (!reason) return uiContext(session_id, tool_input?.file_path, cwd);
-    const canAsk = agent === 'claude';
-    return {
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: canAsk ? 'ask' : 'deny',
-        permissionDecisionReason: canAsk
-          ? `ADIF: ${reason}. Confirm that this is intended.`
-          : `ADIF: ${reason}. Use a safer alternative, or tell the user why it is needed so they can run it themselves.`,
-      },
-    };
+  UserPromptSubmit({ session_id, prompt }) {
+    if (typeof prompt !== 'string') return null;
+    const secret = prompt.includes(ALLOW_SECRET) ? null : findSecretInPrompt(prompt);
+    if (secret) {
+      return {
+        decision: 'block',
+        reason: `ADIF: pesan ini tidak dikirim karena tampaknya berisi kredensial (${secret}). Simpan di file .env, lalu sebutkan nama variabelnya saja. Jika memang sengaja, kirim ulang dengan menambahkan ${ALLOW_SECRET}.\nThis message was not sent because it seems to contain a credential. Put it in .env and mention only the variable name, or resend with ${ALLOW_SECRET} if intended.`,
+      };
+    }
+    if (session_id) writeState(session_id, { ...readState(session_id), request: redact(prompt).slice(0, 400) });
+    return null;
   },
 
-  PostToolUse({ session_id, tool_name, tool_input }) {
+  async PreToolUse({ session_id, tool_name, tool_input, cwd }, agent) {
+    const reason = assess(tool_name, tool_input, cwd);
+    if (reason) return confirm(reason, agent);
+    const command = commandOf(tool_name, tool_input);
+    if (!command) return uiContext(session_id, tool_input?.file_path, cwd);
+
+    const { secrets, debug } = reviewCommit(command, cwd);
+    if (secrets.length) return confirm(`this commit contains what looks like a credential: ${list(secrets)}`, agent);
+    const leftovers = reviewDebug(session_id, debug);
+    if (leftovers) return leftovers;
+
+    if (!readConfig().packageCheck || !packagesIn(command).length) return null;
+    const { problems, notes } = await reviewPackages(command, cwd);
+    if (problems.length) return confirm(list([...problems, ...notes]), agent);
+    return notes.length ? preToolUse({ additionalContext: `ADIF package check: ${list(notes)}. Mention this to the user if it matters.` }) : null;
+  },
+
+  PostToolUse({ session_id, tool_name, tool_input, cwd }) {
     if (!session_id || !tool_input) return null;
     const files = changedFiles(tool_name, tool_input);
     const code = files.some((file) => CODE.test(file));
@@ -95,16 +143,22 @@ const handlers = {
     const next = { ...state };
     if (code) next.code = state.code ?? 'changed';
     if (ui) next.view = state.view ?? 'changed';
-    if (runsCheck(tool_name, tool_input)) delete next.code;
+    if (runsCheck(commandOf(tool_name, tool_input))) delete next.code;
     if (BROWSER.test(tool_name)) delete next.view;
-    if (next.code !== state.code || next.view !== state.view) writeState(session_id, next);
+    if (files[0]) next.root = findRepository(path.dirname(path.resolve(cwd, files[0]))) ?? path.resolve(cwd);
+    if (next.code !== state.code || next.view !== state.view || next.root !== state.root) writeState(session_id, next);
     return null;
   },
 
   // Each kind of unchecked change is mentioned once until a check clears it.
-  Stop({ session_id, stop_hook_active, cwd }) {
-    if (!session_id || stop_hook_active) return null;
+  Stop({ session_id, stop_hook_active, cwd, last_assistant_message }) {
+    if (!session_id) return null;
     const state = readState(session_id);
+    if (state.root && typeof last_assistant_message === 'string' && last_assistant_message.trim()) {
+      const unchecked = [state.code && 'automated checks', state.view && 'the interface in a browser'].filter(Boolean);
+      saveNote(state.root, { request: state.request, message: last_assistant_message, unchecked });
+    }
+    if (stop_hook_active) return null;
     const { checks } = detectProject(cwd);
     const reminders = [];
     if (state.code === 'changed' && checks.length) {
@@ -123,7 +177,7 @@ const handlers = {
 
 try {
   const event = JSON.parse(fs.readFileSync(0, 'utf8'));
-  const response = handlers[event.hook_event_name]?.({ ...event, cwd: event.cwd || process.cwd() }, process.argv[2] ?? 'claude');
+  const response = await handlers[event.hook_event_name]?.({ ...event, cwd: event.cwd || process.cwd() }, process.argv[2] ?? 'claude');
   if (response) process.stdout.write(JSON.stringify(response));
 } catch (error) {
   if (process.env.ADIF_DEBUG) process.stderr.write(`${error.stack}\n`);

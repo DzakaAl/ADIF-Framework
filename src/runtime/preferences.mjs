@@ -56,3 +56,9 @@ export function uiPreferences(kind, start) {
   return `User's UI preferences for this project (${kind}); they replace any UI style given earlier in this session:\n${text}` +
     (design ? '\nThis project has a DESIGN.md: it takes precedence over these preferences.' : '');
 }
+
+/** The repository root that contains a folder, or null. */
+export function findRepository(start) {
+  const { dirs, inRepo } = lineage(start);
+  return inRepo ? dirs.at(-1) : null;
+}
