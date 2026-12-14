@@ -9,8 +9,8 @@ sandbox**. A script that deletes files, for example, is not detected.
 ## Claude Code CLI: supported
 
 - **Tested version:** 2.1.346 on Linux.
-- **Mechanisms:** `~/.claude/rules/adif.md`; `SessionStart`, `PreToolUse`,
-  `PostToolUse` and `Stop` hooks in `~/.claude/settings.json`. `CLAUDE_CONFIG_DIR`
+- **Mechanisms:** `~/.claude/rules/adif.md`; `SessionStart`,
+  `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop` hooks in `~/.claude/settings.json`. `CLAUDE_CONFIG_DIR`
   is respected. `CLAUDE.md` is never modified.
 - **Checked in live sessions:** global install, policy loading, project scan and
   secret-file confirmation from the user-level configuration. The QA reminder was
@@ -26,6 +26,25 @@ sandbox**. A script that deletes files, for example, is not detected.
   - The test reminder appears only in projects where ADIF recognises a check.
   - The browser reminder recognises web file types and browser MCP tools. It cannot
     tell whether the right page was viewed, and native UI code (such as Rust) is not covered.
+
+## What each check can and cannot see
+
+- **Credentials in prompts:** recognises common key formats, and random strings near
+  words such as "api key". A blocked prompt does not reach the model, but the agent
+  may still keep it in its local input history. Replace any key you pasted.
+- **Commits:** reviews lines added by `git commit`, including files staged in the same
+  command. Commits made by scripts or outside the agent are not seen. Debug output is
+  reported once per set of findings; repeating the commit goes through.
+- **Production:** recognises common CLIs (Vercel, Netlify, Wrangler, Fly, Firebase,
+  Supabase, Artisan, Prisma, Foundry, Hardhat, Solana and others) and scripts named
+  `deploy` or `release`. A push that triggers a deployment, and deployments through
+  MCP tools, are not detected.
+- **Session notes:** the agent's last message in a session that edited files, at most
+  one per project, with recognised credentials removed. Deleted after 60 days and on
+  uninstall. Two sessions in one project overwrite each other's note.
+- **Package check:** npm, PyPI, crates.io and Packagist, up to eight packages per
+  command. Direct packages only, not their dependencies. Version ranges are checked
+  as the latest release.
 
 ## Codex CLI: experimental
 

@@ -1,93 +1,149 @@
 # ADIF
 
-ADIF makes the coding agent you already use work more carefully: research first,
-a plan you approve for significant changes, real checks before "done", and a
-confirmation before destructive commands. You keep the same interface and need no
-setup per project.
+[![test](https://github.com/DzakaAl/ADIF-Framework/actions/workflows/test.yml/badge.svg)](https://github.com/DzakaAl/ADIF-Framework/actions/workflows/test.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**Make the coding agent you already use work more carefully.**
+
+ADIF adds working rules and safety checks to Claude Code for all your projects at
+once. There is no new app, no slash command to remember, and nothing to set up in
+each repository. You keep chatting with your agent as before.
+
+```text
+You:    clean up the old migrations and reset the database
+Agent:  php artisan migrate:fresh
+ADIF:   this erases the whole database. Confirm that this is intended.
+```
 
 ## Install
 
-Requires Node.js 20 or later.
+You need Node.js 20 or later and [Claude Code](https://code.claude.com). ADIF is not
+on npm yet, so install it from source:
 
 ```sh
-npm install -g adif-framework
-adif install
-```
-
-The package is not on npm yet. Until then, install from source:
-
-```sh
-git clone https://github.com/DzakaAl/ADIF-Framework-AI.git
-cd ADIF-Framework-AI
+git clone https://github.com/DzakaAl/ADIF-Framework.git
+cd ADIF-Framework
 npm install -g "$(npm pack --silent)"
 adif install
 ```
 
-Start a new agent session afterwards and work as usual.
+Then start a new Claude Code session. To see what would change first, run
+`adif install --dry-run`.
 
 ## What it does
 
-| When | ADIF |
+**Guides the agent**
+
+- Small tasks are done directly. Significant ones get research, a short plan and your
+  approval first.
+- Each session starts with the project's stack and its available checks.
+- A new session receives the last report from the previous one, so "continue" works.
+- Research favours free options that are also maintained, suitably licensed and safe.
+
+**Stops costly mistakes**
+
+| Situation | Response |
 |---|---|
-| Session starts | Tells the agent the project's stack and available checks |
-| You ask for something significant | Policy: research, short plan, your approval, then code |
-| You ask for something small | Policy: just do it |
-| A command is destructive or reads a secrets file | Hook: asks you to confirm |
-| Code changed but no check passed | Hook: reminds the agent once |
-| Interface changed but was not viewed in a browser | Hook: reminds the agent once |
+| Your message contains an API key or password | Not sent to the model |
+| Destructive command, such as a broad `rm -rf` or a force push | Asks you |
+| Production deploy, database reset or mainnet transaction | Asks you |
+| Reading a secrets file such as `.env` | Asks you, unless values stay hidden |
+| Commit containing credentials | Asks you |
+| Commit containing leftover debug output | Sent back to the agent once |
+| Code changed but no check passed | Reminds the agent once |
+| Interface changed but not viewed in a browser | Reminds the agent once |
+| Installing a vulnerable, abandoned or unknown package (optional) | Asks you |
 
-Research favours free and open-source options, provided they are maintained,
-suitably licensed and have no known unresolved vulnerabilities.
-
-## Personal preferences (optional)
-
-Put Markdown files in `~/.adif/preferences/`. They stay on your computer, and
-updates and uninstall leave them alone. Each is limited to 4,000 characters.
-
-| File | Used for |
-|---|---|
-| `general.md` | Every project: language, how you phrase requests, what to favour |
-| `ui.md` | Web interfaces |
-| `ui-bagisto.md` | Projects with `packages/Webkul` or a `bagisto/*` dependency |
-| `ui-app.md` | Desktop and mobile apps (Cargo, Tauri, Electron, Expo, Flutter) |
-
-ADIF picks the UI file from the project's contents. When you start the agent in a
-parent folder, it follows the files being worked on (Claude Code only). A project's
-own `DESIGN.md` takes precedence.
+These checks recognise known patterns. They catch common mistakes and are **not a
+security sandbox**.
 
 ## Supported agents
 
 | Agent | Status |
 |---|---|
-| Claude Code CLI | Supported |
-| Codex CLI | Experimental and untested; opt in with `adif install --agent codex` |
-| Cursor, Claude Desktop, Codex Desktop | Not integrated |
+| Claude Code CLI | Supported, tested with 2.1.346 on Linux |
+| Codex CLI | Experimental and untested: `adif install --agent codex` |
+| Cursor, Claude Desktop, Codex Desktop | Not integrated yet |
 
-See [capabilities and limitations](docs/capabilities.md).
+Details are in [capabilities and limitations](docs/capabilities.md). The automated
+tests run on Linux and macOS. Windows is untested.
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
-| `adif install --dry-run` | Show what would change |
+| `adif install` | Integrate, update or repair |
 | `adif status` | Show agents and integrations |
-| `adif doctor` | Check that the integration works |
-| `adif uninstall` | Remove ADIF and keep your settings |
+| `adif doctor` | Check that everything works |
+| `adif enable package-check` | Check packages online before installing them |
+| `adif uninstall` | Remove ADIF and keep your own settings |
 
-Run `adif uninstall` **before** `npm uninstall -g adif-framework`.
+## Your own preferences
 
-Existing files are backed up to `~/.adif/backups`. A failed install is rolled back.
-Uninstalling removes only ADIF's entries, including when you changed your settings
-in the meantime.
+Optional Markdown files in `~/.adif/preferences/` tell the agent how you like to work.
+ADIF loads only the ones that fit the current project.
+
+| File | Used for |
+|---|---|
+| `general.md` | Every project |
+| `ui.md` | Web interfaces |
+| `ui-app.md` | Desktop and mobile apps |
+| `ui-bagisto.md` | [Bagisto](https://bagisto.com) stores |
+
+For example, `general.md` could contain:
+
+```md
+- Answer in Indonesian.
+- "What do you think?" asks for advice. Do not change code yet.
+- Prefer lightweight solutions.
+```
+
+Each file is limited to 4,000 characters. Project instructions and a project's own
+`DESIGN.md` take precedence.
+
+## What changes on your computer
+
+- `~/.claude/rules/adif.md` is added.
+- Hooks are added to `~/.claude/settings.json`, next to any you already have.
+- `~/.adif/` holds the hook scripts, backups, notes and your preferences.
+
+Your `CLAUDE.md` and repositories are not modified. Existing files are backed up
+first, and a failed install is rolled back.
+
+To remove ADIF, run these in order:
+
+```sh
+adif uninstall
+npm uninstall -g adif-framework
+```
+
+Backups and preferences stay in `~/.adif/` until you delete them.
 
 ## Privacy
 
-ADIF has no server, account, API key, telemetry or runtime dependencies. Hooks run
-locally and make no network requests. Session state holds only whether code or UI
-changed since the last check and which UI style applies, and is deleted after seven days.
+ADIF has no server, account, API key or telemetry, and no runtime dependencies. It
+works offline by default. Session notes stay on your computer, with recognised
+credentials removed.
 
-## Development
+If you enable the package check, the names and versions of packages being installed
+are sent to [deps.dev](https://deps.dev), [Packagist](https://packagist.org) and
+[OSV](https://osv.dev). npm packages that `.npmrc` assigns to a private registry are
+skipped.
+
+## Contributing
+
+Bug reports and pull requests are welcome. The most useful reports are commands that
+were stopped for no good reason, or dangerous ones that got through. Remove any
+credentials before posting them.
 
 ```sh
 npm test
 ```
+
+There is nothing to build or install. Tests use temporary folders and never touch your
+real configuration. Checks live in `src/runtime/`, and each agent has an adapter in
+`src/adapters/`. Please add a test for every changed pattern.
+
+## License
+
+[MIT](LICENSE)
