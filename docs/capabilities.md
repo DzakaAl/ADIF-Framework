@@ -46,6 +46,22 @@ sandbox**. A script that deletes files, for example, is not detected.
   command. Direct packages only, not their dependencies. Version ranges are checked
   as the latest release.
 
+## Orchestrator
+
+Checked in a live Claude Code session with Opus as lead and Sonnet as worker and QA. The
+test began with a faulty implementation and a false "all done" report: QA rejected it,
+the lead sent it back, QA passed the second version, and the lead reported.
+
+- A worker cannot start without a saved plan in `~/.adif/plans/`; a hook enforces this.
+  The user's approval of that plan, when to delegate, and the three-round limit are
+  instructions to the model, not enforced.
+- The model of your main conversation cannot be switched automatically.
+- QA has no edit tools, but it can run shell commands, so it is not strictly read-only.
+- If a member is cut off, for example by a usage limit, test reminders pause for up to
+  two hours in that session.
+- Token savings have not been measured.
+- Codex model names are fixed in `src/team.mjs` and need updating when models change.
+
 ## Codex CLI: experimental
 
 - **Tested version:** none. Built from documentation, parts of which were available

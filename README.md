@@ -57,6 +57,34 @@ Then start a new Claude Code session. To see what would change first, run
 These checks recognise known patterns. They catch common mistakes and are **not a
 security sandbox**.
 
+## Work as a team (optional)
+
+```sh
+adif enable orchestrator
+```
+
+Your chat becomes the lead. For significant work it delegates to other models through
+the agent's built-in subagents, and only the lead talks to you:
+
+```text
+You <-> Lead: research, plan, your approval
+          |-> Worker: implements the saved plan
+          |-> QA: tests it independently, cannot use the edit tools
+        Lead: reviews, then accepts or sends it back (up to three rounds)
+You <-  Lead: final report
+```
+
+| Role | Claude Code | Codex (untested) |
+|---|---|---|
+| Lead | the model you selected, ideally Opus | the model you selected, ideally GPT-6.2 Sol |
+| Worker and QA | latest Sonnet | GPT-6.1 Terra |
+| Small chores | latest Haiku | GPT-6 Luna |
+
+The lead uses no tokens while a member works. Small changes are still done directly,
+because a separate plan and QA would cost more than the change. Whether the team is
+cheaper overall depends on the task and **has not been measured yet**. Each member uses
+tokens of its own, so watch your plan's limits.
+
 ## Supported agents
 
 | Agent | Status |
@@ -76,6 +104,8 @@ tests run on Linux and macOS. Windows is untested.
 | `adif status` | Show agents and integrations |
 | `adif doctor` | Check that everything works |
 | `adif enable package-check` | Check packages online before installing them |
+| `adif enable orchestrator` | Let a lead model delegate to cheaper ones |
+| `adif disable <feature>` | Turn a feature off |
 | `adif uninstall` | Remove ADIF and keep your own settings |
 
 ## Your own preferences
@@ -105,7 +135,8 @@ Each file is limited to 4,000 characters. Project instructions and a project's o
 
 - `~/.claude/rules/adif.md` is added.
 - Hooks are added to `~/.claude/settings.json`, next to any you already have.
-- `~/.adif/` holds the hook scripts, backups, notes and your preferences.
+- `~/.adif/` holds the hook scripts, backups, notes, plans and your preferences.
+- With the orchestrator on: `~/.claude/rules/adif-team.md` and `~/.claude/agents/adif-*.md`.
 
 Your `CLAUDE.md` and repositories are not modified. Existing files are backed up
 first, and a failed install is rolled back.
@@ -117,7 +148,7 @@ adif uninstall
 npm uninstall -g adif-framework
 ```
 
-Backups and preferences stay in `~/.adif/` until you delete them.
+Backups, plans and preferences stay in `~/.adif/` until you delete them.
 
 ## Privacy
 
