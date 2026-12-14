@@ -29,8 +29,10 @@ test('the orchestrator is off by default, and can be turned on and off', () => {
   const on = run('enable', 'orchestrator');
   assert.equal(on.code, 0, on.out);
   const worker = fs.readFileSync(at('.claude/agents/adif-worker.md'), 'utf8');
-  assert.match(worker, /^---\n[\s\S]*name: adif-worker\n[\s\S]*model: sonnet\n[\s\S]*disallowedTools: Agent\n---/);
-  assert.match(fs.readFileSync(at('.claude/agents/adif-qa.md'), 'utf8'), /disallowedTools: Agent, Edit, Write/);
+  assert.match(worker, /^---\n[\s\S]*name: adif-worker\n[\s\S]*model: sonnet\n[\s\S]*tools: Read, [^\n]*Edit, Write\n---/);
+  const qaTools = /^tools: (.*)$/m.exec(fs.readFileSync(at('.claude/agents/adif-qa.md'), 'utf8'))[1];
+  assert.match(qaTools, /mcp__claude-in-chrome__\*/);
+  assert.doesNotMatch(qaTools, /Edit|Write|Agent/);
   assert.match(fs.readFileSync(at('.claude/agents/adif-quick.md'), 'utf8'), /model: haiku/);
   assert.ok(fs.readFileSync(at('.claude/rules/adif-team.md'), 'utf8').includes(`${at('.adif/plans')}/`));
   assert.equal(run('doctor').code, 0);

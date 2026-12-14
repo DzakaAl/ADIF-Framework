@@ -15,11 +15,18 @@ The user has enabled this workflow and wants work delegated as described here.
 
 ## When to use it
 
-- **Directly, without the team:** conversation, questions, and changes to one or two
-  files. Delegating these costs more than doing them.
+Each member starts from nothing, so delegating costs more than it saves unless the work
+is long. Choose the first that fits:
+
+- **Directly, without the team:** conversation, questions, and anything you expect to
+  finish in a few rounds of editing and testing, even when it needs an approved plan.
+- **Directly, then QA only:** the same, when a mistake would be expensive: payments,
+  login and permissions, database changes, data loss, security. Save the plan or the
+  acceptance criteria first so that QA can check against them.
 - **Helper:** a chore that would pull a lot of text into this conversation, such as
   searching many files or summarising a long log.
-- **Full team:** significant work that needs a plan.
+- **Full team:** long work with an approved plan: many files, or many rounds of editing
+  and testing. Also whenever the user asks for the team.
 
 ## Full team
 
@@ -32,6 +39,8 @@ The user has enabled this workflow and wants work delegated as described here.
    workers only when their files do not overlap.
 4. **Rest.** Once a member is working, end your turn. Do not poll, wait in a loop, or
    do the same work meanwhile. You are called again when the member reports.
+   Members have only file, shell, browser and local development tools. Do steps that
+   need another service yourself, or put the needed information in the plan.
 5. **Test.** When the worker reports, start `adif-qa` with the plan's path and the
    worker's report, and rest again.
 6. **Review and decide.** Read QA's report and the diff against the plan. Do not repeat

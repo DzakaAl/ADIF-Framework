@@ -6,20 +6,26 @@ import { fileURLToPath } from 'node:url';
 const POLICY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'policy');
 const read = (...name) => fs.readFileSync(path.join(POLICY, ...name), 'utf8');
 
+// Listing tools keeps unrelated skills and MCP servers out of a member's context,
+// which measured about 6,000 tokens at start instead of 33,000.
+const READ = ['Read', 'Grep', 'Glob', 'Bash', 'ToolSearch', 'mcp__lerd__*'];
+const EDIT = [...READ, 'Edit', 'Write'];
+const BROWSER = ['claude-in-chrome', 'playwright', 'chrome-devtools', 'viewport'].map((name) => `mcp__${name}__*`);
+
 const ROLES = {
   worker: {
     description: 'Implements a plan the user approved and the lead saved to a plan file. Requires the path of that file.',
-    claude: { model: 'sonnet' },
+    claude: { model: 'sonnet', tools: EDIT },
     codex: 'gpt-6.1-terra',
   },
   qa: {
     description: 'Independently tests finished work against its plan file and reports PASS or FAIL. Never edits the project.',
-    claude: { model: 'sonnet', disallowed: ['Edit', 'Write', 'NotebookEdit'] },
+    claude: { model: 'sonnet', tools: [...READ, ...BROWSER] },
     codex: 'gpt-6.1-terra',
   },
   quick: {
     description: 'Does one small self-contained chore: searching many files, summarising long text or drafting a message.',
-    claude: { model: 'haiku' },
+    claude: { model: 'haiku', tools: EDIT },
     codex: 'gpt-6-luna',
   },
 };
@@ -35,7 +41,7 @@ export const claudeAgents = () => Object.entries(ROLES).map(([role, { descriptio
 name: adif-${role}
 description: ${description}
 model: ${claude.model}
-disallowedTools: ${['Agent', ...(claude.disallowed ?? [])].join(', ')}
+tools: ${claude.tools.join(', ')}
 ---
 
 ${read('agents', `${role}.md`)}`,
