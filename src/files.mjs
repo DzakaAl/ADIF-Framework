@@ -24,6 +24,17 @@ export function writeText(file, text) {
   }
 }
 
+export const isManaged = (text) => /^(<!-- |# |---\n# )Managed by ADIF\./.test(text ?? '');
+
+/** Plans one file that belongs entirely to ADIF; `text` null removes it. */
+export function managedFile(file, text) {
+  const current = readText(file);
+  if (current === null) return text === null ? [] : [{ file, text }];
+  if (isManaged(current)) return [{ file, text }];
+  if (text === null) return [];
+  throw new Error(`${file} exists and was not created by ADIF. Rename it and try again; nothing was changed.`);
+}
+
 export function removeEmptyDir(dir) {
   try { fs.rmdirSync(dir); } catch (error) {
     if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error;

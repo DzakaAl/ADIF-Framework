@@ -17,6 +17,8 @@ const HELP = `ADIF ${version} - engineering discipline for the coding agents you
   adif doctor                               Check that the integration works
   adif enable package-check                 Check packages online before they are installed
   adif disable package-check                Turn that off (default)
+  adif enable orchestrator                  Let a lead model delegate to cheaper ones
+  adif disable orchestrator                 Turn that off (default)
   adif uninstall [--agent <id>]             Remove ADIF and keep your own settings
 
 Agents: ${adapters.map((a) => `${a.id} (${a.support})`).join(', ')}
@@ -29,9 +31,12 @@ function createContext() {
   const home = os.homedir();
   const root = path.join(home, '.adif');
   const runtime = path.join(root, 'runtime');
+  const config = JSON.parse(readText(path.join(root, 'config.json')) ?? '{}');
   const quote = (value) => `"${value.replace(/\\/g, '/').replace(/(["$`])/g, '\\$1')}"`;
   return {
-    home, root, runtime,
+    home, root, runtime, config,
+    team: config.orchestrator === true,
+    plans: path.join(root, 'plans'),
     env: process.env,
     platform: process.platform,
     manifestFile: path.join(root, 'manifest.json'),
@@ -149,7 +154,7 @@ function uninstall(ctx, { agent }) {
   for (const a of active) delete manifest.agents[a.id];
   const last = !Object.keys(manifest.agents).length;
   applyChanges([...changes, { file: ctx.manifestFile, text: last ? null : `${JSON.stringify(manifest, null, 2)}\n` }]);
-  for (const { file, text } of changes) if (text === null && path.basename(path.dirname(file)) === 'rules') removeEmptyDir(path.dirname(file));
+  for (const { file, text } of changes) if (text === null && ['rules', 'agents'].includes(path.basename(path.dirname(file)))) removeEmptyDir(path.dirname(file));
   if (last) for (const name of ['runtime', 'state', 'notes']) fs.rmSync(path.join(ctx.root, name), { recursive: true, force: true });
 
   log(`Removed from: ${active.map((a) => a.label).join(', ')}. Your own settings were kept.`);
@@ -169,17 +174,35 @@ function status(ctx) {
     const state = manifest.agents[a.id] ? 'integrated' : isDetected(a, ctx) ? 'detected, not integrated' : 'not found';
     log(`${a.label}${agentVersion(a, ctx)}: ${state} (${a.support})`);
   }
-  log(`Package check: ${packageCheck(ctx) ? 'on' : 'off'}`);
+  for (const [name, { key }] of Object.entries(FEATURES)) log(`${name}: ${ctx.config[key] ? 'on' : 'off'}`);
   return 0;
 }
 
-const packageCheck = (ctx) => JSON.parse(readText(path.join(ctx.root, 'config.json')) ?? '{}').packageCheck === true;
+const FEATURES = {
+  'package-check': {
+    key: 'packageCheck',
+    on: 'Package check is on. Names and versions of packages being installed are sent to deps.dev, Packagist and OSV.',
+    off: 'Package check is off.',
+  },
+  orchestrator: {
+    key: 'orchestrator',
+    on: 'Orchestrator is on. Start a new agent session to use it.',
+    off: 'Orchestrator is off. Start a new agent session to apply this.',
+  },
+};
 
 function setFeature(ctx, name, on) {
-  if (name !== 'package-check') throw new Error('Choose a feature: package-check');
-  const file = path.join(ctx.root, 'config.json');
-  writeText(file, `${JSON.stringify({ ...JSON.parse(readText(file) ?? '{}'), packageCheck: on }, null, 2)}\n`);
-  log(on ? 'Package check is on. Names and versions of packages being installed are sent to deps.dev, Packagist and OSV.' : 'Package check is off.');
+  const feature = FEATURES[name];
+  if (!feature) throw new Error(`Choose a feature: ${Object.keys(FEATURES).join(', ')}`);
+  const previous = ctx.config;
+  const save = (config) => writeText(path.join(ctx.root, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
+  save({ ...previous, [feature.key]: on });
+  // The orchestrator adds or removes agent files, so apply it to current integrations.
+  if (name === 'orchestrator' && Object.keys(loadManifest(ctx).agents).length) {
+    try { install(createContext(), {}); } catch (error) { save(previous); throw error; }
+    log();
+  }
+  log(on ? feature.on : feature.off);
   return 0;
 }
 

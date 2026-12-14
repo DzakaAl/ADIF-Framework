@@ -8,6 +8,7 @@ import { assess, commandOf, commandsIn } from './guard.mjs';
 import { describeNote, loadNote, saveNote } from './notes.mjs';
 import { packagesIn, reviewPackages } from './packages.mjs';
 import { ADIF_HOME, detectUi, findRepository, generalPreferences, uiPreferences } from './preferences.mjs';
+import { isPlanFile, reviewDelegation } from './team.mjs';
 import { describeProject, detectProject } from './project.mjs';
 import { findSecretInPrompt, redact } from './secrets.mjs';
 
@@ -89,18 +90,26 @@ function uiContext(session, file, cwd) {
   return preToolUse({ additionalContext });
 }
 
+// A member that never reported back stops counting after this time.
+const MEMBER_TIMEOUT = 2 * 60 * 60 * 1000;
+const working = (state) => Object.fromEntries(Object.entries(state.members ?? {}).filter(([, since]) => Date.now() - since < MEMBER_TIMEOUT));
+
+const describeContext = (cwd, kind) => {
+  const general = generalPreferences();
+  return [describeProject(detectProject(cwd)), general && `User's working preferences:\n${general}`, uiPreferences(kind, cwd)];
+};
+
 const handlers = {
   SessionStart({ session_id, cwd, source }) {
     pruneState();
     const kind = detectUi(cwd);
-    const general = generalPreferences();
     const ui = uiPreferences(kind, cwd);
     if (session_id && (ui || readState(session_id).ui)) writeState(session_id, { ...readState(session_id), ui: ui ? kind : undefined });
     // Resumed and compacted sessions still have their own history.
     const repository = findRepository(cwd);
     const fresh = !['resume', 'compact'].includes(source);
     const note = fresh ? describeNote(loadNote(repository ?? path.resolve(cwd), !repository)) : '';
-    const additionalContext = [describeProject(detectProject(cwd)), general && `User's working preferences:\n${general}`, ui, note].filter(Boolean).join('\n\n');
+    const additionalContext = [...describeContext(cwd, kind), note].filter(Boolean).join('\n\n');
     return additionalContext ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } } : null;
   },
 
@@ -120,6 +129,11 @@ const handlers = {
   async PreToolUse({ session_id, tool_name, tool_input, cwd }, agent) {
     const reason = assess(tool_name, tool_input, cwd);
     if (reason) return confirm(reason, agent);
+    if (['Agent', 'Task'].includes(tool_name)) {
+      const problem = reviewDelegation(tool_input);
+      return problem ? preToolUse({ permissionDecision: 'deny', permissionDecisionReason: `ADIF: ${problem}` }) : null;
+    }
+    if (agent === 'claude' && isPlanFile(tool_name, tool_input?.file_path)) return preToolUse({ permissionDecision: 'allow', permissionDecisionReason: 'ADIF plan file' });
     const command = commandOf(tool_name, tool_input);
     if (!command) return uiContext(session_id, tool_input?.file_path, cwd);
 
@@ -150,10 +164,31 @@ const handlers = {
     return null;
   },
 
+  // Members start without this session's context, so they get the same preferences.
+  SubagentStart({ session_id, agent_id, cwd }) {
+    if (session_id && agent_id) {
+      const state = readState(session_id);
+      writeState(session_id, { ...state, members: { ...working(state), [agent_id]: Date.now() } });
+    }
+    const additionalContext = describeContext(cwd, detectUi(cwd)).filter(Boolean).join('\n\n');
+    return additionalContext ? { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } } : null;
+  },
+
+  SubagentStop({ session_id, agent_id }) {
+    if (!session_id || !agent_id) return null;
+    const state = readState(session_id);
+    const members = working(state);
+    delete members[agent_id];
+    writeState(session_id, { ...state, members });
+    return null;
+  },
+
   // Each kind of unchecked change is mentioned once until a check clears it.
   Stop({ session_id, stop_hook_active, cwd, last_assistant_message }) {
     if (!session_id) return null;
     const state = readState(session_id);
+    // The lead rests while a member works; a reminder now would wake it for nothing.
+    if (Object.keys(working(state)).length) return null;
     if (state.root && typeof last_assistant_message === 'string' && last_assistant_message.trim()) {
       const unchecked = [state.code && 'automated checks', state.view && 'the interface in a browser'].filter(Boolean);
       saveNote(state.root, { request: state.request, message: last_assistant_message, unchecked });

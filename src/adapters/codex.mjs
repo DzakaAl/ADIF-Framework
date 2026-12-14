@@ -1,11 +1,15 @@
 import path from 'node:path';
 import { addHooks, installedEvents, parseConfig, removeHooks } from '../hooks-config.mjs';
-import { readText } from '../files.mjs';
+import { managedFile, readText } from '../files.mjs';
+import { codexAgents, teamPolicy } from '../team.mjs';
 
 const BEGIN = '<!-- ADIF:BEGIN -->';
 const END = '<!-- ADIF:END -->';
 const BLOCK = new RegExp(`\\n?${BEGIN}[\\s\\S]*?${END}\\n?`);
 const MATCHERS = { SessionStart: '', UserPromptSubmit: '', PreToolUse: 'Bash', PostToolUse: 'Bash|apply_patch', Stop: '' };
+
+const teamFiles = (dir, ctx) =>
+  codexAgents().flatMap(({ name, text }) => managedFile(path.join(dir, 'agents', name), ctx?.team ? text : null));
 
 export default {
   id: 'codex',
@@ -27,7 +31,8 @@ export default {
     const hooks = path.join(this.dir(ctx), 'hooks.json');
     const base = (readText(agents) ?? '').replace(BLOCK, '');
     return [
-      { file: agents, text: `${base}\n${BEGIN}\n${ctx.policy.trim()}\n${END}\n` },
+      { file: agents, text: `${base}\n${BEGIN}\n${ctx.policy.trim()}\n${ctx.team ? `\n${teamPolicy(ctx.plans).trim()}\n` : ''}${END}\n` },
+      ...teamFiles(this.dir(ctx), ctx),
       { file: hooks, text: addHooks(readText(hooks), hooks, MATCHERS, ctx.command('codex')) },
     ];
   },
@@ -44,7 +49,7 @@ export default {
     const hooks = path.join(this.dir(ctx), 'hooks.json');
     const current = readText(hooks);
     if (current !== null) changes.push({ file: hooks, text: removeHooks(current, hooks, originalOf(hooks)) });
-    return changes;
+    return [...changes, ...teamFiles(this.dir(ctx))];
   },
 
   problems(ctx) {

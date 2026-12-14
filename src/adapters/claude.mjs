@@ -1,16 +1,22 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { addHooks, installedEvents, parseConfig, removeHooks } from '../hooks-config.mjs';
-import { readText } from '../files.mjs';
+import { isManaged, managedFile, readText } from '../files.mjs';
+import { claudeAgents, teamPolicy } from '../team.mjs';
 
-const MARKER = '<!-- Managed by ADIF.';
 const MATCHERS = {
   SessionStart: '',
   UserPromptSubmit: '',
-  PreToolUse: 'Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|mcp__lerd__exec',
+  PreToolUse: 'Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Agent|Task|mcp__lerd__exec',
   PostToolUse: ['Bash|Edit|Write|MultiEdit|mcp__lerd__exec', 'mcp__.*(chrome|browser|playwright|puppeteer|viewport).*'],
+  SubagentStart: 'adif-.*',
+  SubagentStop: 'adif-.*',
   Stop: '',
 };
+
+const teamFiles = (dir, ctx) => [
+  ...managedFile(path.join(dir, 'rules', 'adif-team.md'), ctx?.team ? teamPolicy(ctx.plans) : null),
+  ...claudeAgents().flatMap(({ name, text }) => managedFile(path.join(dir, 'agents', name), ctx?.team ? text : null)),
+];
 
 export default {
   id: 'claude',
@@ -24,11 +30,9 @@ export default {
   install(ctx) {
     const rules = path.join(this.dir(ctx), 'rules', 'adif.md');
     const settings = path.join(this.dir(ctx), 'settings.json');
-    const existing = readText(rules);
-    if (existing !== null && !existing.startsWith(MARKER))
-      throw new Error(`${rules} exists and was not created by ADIF. Rename it and try again; nothing was changed.`);
     return [
-      { file: rules, text: ctx.policy },
+      ...managedFile(rules, ctx.policy),
+      ...teamFiles(this.dir(ctx), ctx),
       { file: settings, text: addHooks(readText(settings), settings, MATCHERS, ctx.command('claude')) },
     ];
   },
@@ -39,8 +43,7 @@ export default {
     const changes = [];
     const current = readText(settings);
     if (current !== null) changes.push({ file: settings, text: removeHooks(current, settings, originalOf(settings)) });
-    if (readText(rules)?.startsWith(MARKER)) changes.push({ file: rules, text: null });
-    return changes;
+    return [...changes, ...managedFile(rules, null), ...teamFiles(this.dir(ctx))];
   },
 
   problems(ctx) {
@@ -48,7 +51,8 @@ export default {
     const settings = path.join(dir, 'settings.json');
     const config = parseConfig(readText(settings), settings);
     const found = [];
-    if (!fs.existsSync(path.join(dir, 'rules', 'adif.md'))) found.push('policy file is missing');
+    if (!isManaged(readText(path.join(dir, 'rules', 'adif.md')))) found.push('policy file is missing');
+    if (ctx.team && teamFiles(dir, ctx).some(({ file, text }) => readText(file) !== text)) found.push('team files are missing or outdated');
     const events = installedEvents(config);
     const missing = Object.keys(MATCHERS).filter((event) => !events.includes(event));
     if (missing.length) found.push(`hooks are missing: ${missing.join(', ')}`);
