@@ -59,19 +59,23 @@ the lead sent it back, QA passed the second version, and the lead reported.
 - QA has no edit tools, but it can run shell commands, so it is not strictly read-only.
 - If a member is cut off, for example by a usage limit, test reminders pause for up to
   two hours in that session.
-- **Cost, measured once** (2026-12-14, Opus lead, Sonnet worker and QA): a new CLI of
-  about 220 lines plus tests, from plan through approval to final report.
+- **Cost, measured on one task** (2026-12-14, Opus lead, Sonnet worker and QA): a new
+  CLI of about 220 lines plus tests, from plan through approval to final report.
 
-  | | Team | Opus alone |
+  | Run | Cost reported by Claude Code | Time after approval |
   |---|---|---|
-  | Cost reported by Claude Code | $1.08 | $0.71 |
-  | Time after approval | 146 s | 84 s |
-  | Opus calls | 8 | 5 |
-  | Own tests passing | 30 of 30 | 20 of 20 |
+  | Opus alone | $0.71 | 84 s |
+  | Team, one round | $1.08 | 146 s |
+  | Team with limited tools, two rounds | $1.32 | 295 s |
+  | No instruction: the lead chose to work alone | $0.75 | 80 s |
 
-  Both versions handled the same eleven manual checks correctly. A single run is not a
-  benchmark. Delegation can only pay off when it replaces many calls of the lead, such
-  as long edit-and-test cycles late in a large conversation. That case is not measured.
+  All four results handled the same eleven manual checks correctly. Each run happened
+  once, so this is not a benchmark. Limiting tools cut a member's starting context from
+  about 33,000 to 6,000 tokens, but the second round cost more than that saved.
+  Delegation can only pay off when it replaces many calls of the lead, such as long
+  edit-and-test cycles late in a large conversation. That case is not measured.
+- Members can use files, the shell, browser tools and lerd, but no other MCP servers
+  or skills.
 - Codex model names are fixed in `src/team.mjs` and need updating when models change.
 
 ## Codex CLI: experimental

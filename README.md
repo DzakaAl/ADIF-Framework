@@ -63,7 +63,7 @@ security sandbox**.
 adif enable orchestrator
 ```
 
-Your chat becomes the lead. For significant work it delegates to other models through
+Your chat becomes the lead. For long work it delegates to other models through
 the agent's built-in subagents, and only the lead talks to you:
 
 ```text
@@ -83,8 +83,9 @@ You <-  Lead: final report
 The lead uses no tokens while a member works. Small changes are still done directly,
 because a separate plan and QA would cost more than the change.
 
-**The team buys an independent check, not automatic savings.** In one small comparison
-it cost about 50% more than Opus working alone, with equally correct results. See the
+**The team buys an independent check, not automatic savings.** On one small task
+it cost 50 to 90% more than Opus working alone, with equally correct results, so the
+lead uses it only for long work or when you ask. See the
 [measurement](docs/capabilities.md#orchestrator).
 
 ## Supported agents
