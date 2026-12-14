@@ -110,34 +110,11 @@ tests run on Linux and macOS. Windows is untested.
 | `adif disable <feature>` | Turn a feature off |
 | `adif uninstall` | Remove ADIF and keep your own settings |
 
-## Your own preferences
-
-Optional Markdown files in `~/.adif/preferences/` tell the agent how you like to work.
-ADIF loads only the ones that fit the current project.
-
-| File | Used for |
-|---|---|
-| `general.md` | Every project |
-| `ui.md` | Web interfaces |
-| `ui-app.md` | Desktop and mobile apps |
-| `ui-bagisto.md` | [Bagisto](https://bagisto.com) stores |
-
-For example, `general.md` could contain:
-
-```md
-- Answer in Indonesian.
-- "What do you think?" asks for advice. Do not change code yet.
-- Prefer lightweight solutions.
-```
-
-Each file is limited to 4,000 characters. Project instructions and a project's own
-`DESIGN.md` take precedence.
-
 ## What changes on your computer
 
 - `~/.claude/rules/adif.md` is added.
 - Hooks are added to `~/.claude/settings.json`, next to any you already have.
-- `~/.adif/` holds the hook scripts, backups, notes, plans and your preferences.
+- `~/.adif/` holds the hook scripts, backups, notes and plans.
 - With the orchestrator on: `~/.claude/rules/adif-team.md` and `~/.claude/agents/adif-*.md`.
 
 Your `CLAUDE.md` and repositories are not modified. Existing files are backed up
@@ -150,7 +127,7 @@ adif uninstall
 npm uninstall -g adif-framework
 ```
 
-Backups, plans and preferences stay in `~/.adif/` until you delete them.
+Backups and plans stay in `~/.adif/` until you delete them.
 
 ## Privacy
 
