@@ -12,10 +12,11 @@ sandbox**. A script that deletes files, for example, is not detected.
 - **Mechanisms:** `~/.claude/rules/adif.md`; `SessionStart`, `PreToolUse`,
   `PostToolUse` and `Stop` hooks in `~/.claude/settings.json`. `CLAUDE_CONFIG_DIR`
   is respected. `CLAUDE.md` is never modified.
-- **Checked in live sessions:** project scan, secret-file confirmation, QA reminder.
-  These sessions loaded the generated settings explicitly from a temporary project.
-- **Checked by automated tests only:** the installer writing to the user-level
-  locations, uninstall, and the remaining destructive-command patterns.
+- **Checked in live sessions:** global install, policy loading, project scan and
+  secret-file confirmation from the user-level configuration. The QA reminder was
+  checked with the generated settings loaded explicitly.
+- **Checked by automated tests only:** uninstall and the remaining
+  destructive-command patterns.
 - **Permissions:** write access to the Claude Code configuration directory and `~/.adif`.
 - **Limitations:**
   - In non-interactive mode (`claude -p`) nobody can confirm, so the action is refused.
