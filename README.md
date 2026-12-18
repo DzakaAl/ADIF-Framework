@@ -68,7 +68,7 @@ the agent's built-in subagents, and only the lead talks to you:
 
 ```text
 You <-> Lead: research, plan, your approval
-          |-> Worker: implements the saved plan
+          |-> Dev: implements the saved plan
           |-> QA: tests it independently, cannot use the edit tools
         Lead: reviews, then accepts or sends it back (up to three rounds)
 You <-  Lead: final report
@@ -77,8 +77,15 @@ You <-  Lead: final report
 | Role | Claude Code | Codex (untested) |
 |---|---|---|
 | Lead | the model you selected, ideally Opus | the model you selected, ideally GPT-6.2 Sol |
-| Worker and QA | latest Sonnet | GPT-6.1 Terra |
+| Dev and QA | latest Sonnet | GPT-6.1 Terra |
 | Small chores | latest Haiku | GPT-6 Luna |
+
+The team requires [graphify](https://github.com/safishamsi/graphify) (Python 3.11.5 to
+3.14, installed with `uv tool install graphifyy`); `adif enable orchestrator` refuses to
+run without it. Members read the code through its local graph instead of searching files,
+which costs no tokens. ADIF itself still has no runtime dependencies. A dev that is
+continued stays under 250,000 tokens; past that the lead starts a new dev that carries the
+old context in a progress file. The lead's final report to you is always complete.
 
 The lead uses no tokens while a member works. Small changes are still done directly,
 because a separate plan and QA would cost more than the change.

@@ -191,9 +191,18 @@ const FEATURES = {
   },
 };
 
+/** The team reads code through graphify, so it is required; ADIF never installs it. */
+function graphifyVersion(ctx) {
+  const result = spawnSync(ctx.env.ADIF_GRAPHIFY_BIN || 'graphify', ['--version'], { encoding: 'utf8', timeout: 15000 });
+  return result.status === 0 ? (result.stdout.trim() || 'unknown version') : null;
+}
+
+const GRAPHIFY_HINT = 'The team requires graphify (Python 3.11.5 to 3.14). Install it with: uv tool install graphifyy';
+
 function setFeature(ctx, name, on) {
   const feature = FEATURES[name];
   if (!feature) throw new Error(`Choose a feature: ${Object.keys(FEATURES).join(', ')}`);
+  if (name === 'orchestrator' && on && graphifyVersion(ctx) === null) throw new Error(`graphify was not found on PATH. ${GRAPHIFY_HINT}`);
   const previous = ctx.config;
   const save = (config) => writeText(path.join(ctx.root, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
   save({ ...previous, [feature.key]: on });
@@ -212,10 +221,13 @@ function doctor(ctx) {
   if (!active.length) { log('ADIF is not installed. Run: adif install'); return 1; }
   const results = [['Hook runtime', runtimeProblems(ctx)], ...active.map((a) => [a.label, a.problems(ctx)])];
   for (const [label, problems] of results) log(`${problems.length ? 'FAIL' : 'ok  '} ${label}${problems.length ? `: ${problems.join('; ')}` : ''}`);
+  const found = ctx.team ? graphifyVersion(ctx) : undefined;
+  if (ctx.team) log(found === null ? `FAIL graphify: not found. ${GRAPHIFY_HINT}` : `ok   graphify ${found}`);
+  const graphifyMissing = found === null;
   for (const a of active) for (const note of a.notes ?? []) log(`note ${a.label}: ${note}`);
-  const healthy = results.every(([, problems]) => !problems.length);
-  if (!healthy) log('Run "adif install" to repair.');
-  return healthy ? 0 : 1;
+  const repairable = results.some(([, problems]) => problems.length);
+  if (repairable) log('Run "adif install" to repair.');
+  return repairable || graphifyMissing ? 1 : 0;
 }
 
 export function main(argv) {

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { addHooks, installedEvents, parseConfig, removeHooks } from '../hooks-config.mjs';
 import { isManaged, managedFile, readText } from '../files.mjs';
-import { claudeAgents, teamPolicy } from '../team.mjs';
+import { LEGACY_AGENTS, claudeAgents, teamPolicy } from '../team.mjs';
 
 const MATCHERS = {
   SessionStart: '',
@@ -16,6 +16,7 @@ const MATCHERS = {
 const teamFiles = (dir, ctx) => [
   ...managedFile(path.join(dir, 'rules', 'adif-team.md'), ctx?.team ? teamPolicy(ctx.plans) : null),
   ...claudeAgents().flatMap(({ name, text }) => managedFile(path.join(dir, 'agents', name), ctx?.team ? text : null)),
+  ...LEGACY_AGENTS.claude.flatMap((name) => managedFile(path.join(dir, 'agents', name), null)),
 ];
 
 export default {

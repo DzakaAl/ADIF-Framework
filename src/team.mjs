@@ -13,7 +13,7 @@ const EDIT = [...READ, 'Edit', 'Write'];
 const BROWSER = ['claude-in-chrome', 'playwright', 'chrome-devtools', 'viewport'].map((name) => `mcp__${name}__*`);
 
 const ROLES = {
-  worker: {
+  dev: {
     description: 'Implements a plan the user approved and the lead saved to a plan file. Requires the path of that file.',
     claude: { model: 'sonnet', tools: EDIT },
     codex: 'gpt-6.1-terra',
@@ -29,6 +29,9 @@ const ROLES = {
     codex: 'gpt-6-luna',
   },
 };
+
+// Files of the role that was called worker; removed when found and still ADIF's own.
+export const LEGACY_AGENTS = { claude: ['adif-worker.md'], codex: ['adif-worker.toml'] };
 
 export const ROLE_NAMES = Object.keys(ROLES).map((role) => `adif-${role}`);
 

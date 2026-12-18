@@ -48,18 +48,18 @@ sandbox**. A script that deletes files, for example, is not detected.
 
 ## Orchestrator
 
-Checked in a live Claude Code session with Opus as lead and Sonnet as worker and QA. The
+Checked in a live Claude Code session with Opus as lead and Sonnet as dev (then called worker) and QA. The
 test began with a faulty implementation and a false "all done" report: QA rejected it,
 the lead sent it back, QA passed the second version, and the lead reported.
 
-- A worker cannot start without a saved plan in `~/.adif/plans/`; a hook enforces this.
+- A dev cannot start without a saved plan in `~/.adif/plans/`; a hook enforces this.
   The user's approval of that plan, when to delegate, and the three-round limit are
   instructions to the model, not enforced.
 - The model of your main conversation cannot be switched automatically.
 - QA has no edit tools, but it can run shell commands, so it is not strictly read-only.
 - If a member is cut off, for example by a usage limit, test reminders pause for up to
   two hours in that session.
-- **Cost, measured on one task** (2026-12-14, Opus lead, Sonnet worker and QA): a new
+- **Cost, measured on one task** (2026-12-14, Opus lead, Sonnet dev, then called worker, and QA): a new
   CLI of about 220 lines plus tests, from plan through approval to final report.
 
   | Run | Cost reported by Claude Code | Time after approval |
@@ -74,6 +74,10 @@ the lead sent it back, QA passed the second version, and the lead reported.
   about 33,000 to 6,000 tokens, but the second round cost more than that saved.
   Delegation can only pay off when it replaces many calls of the lead, such as long
   edit-and-test cycles late in a large conversation. That case is not measured.
+- The team requires graphify; `adif enable orchestrator` fails without it and `adif doctor`
+  reports it. A continued dev is kept under 250,000 tokens: the lead checks the total in
+  the member's completion notification between rounds and otherwise starts a new dev from
+  the progress file. This is an instruction to the model, not enforced, and has not been measured.
 - Members can use files, the shell, browser tools and lerd, but no other MCP servers
   or skills.
 - Codex model names are fixed in `src/team.mjs` and need updating when models change.

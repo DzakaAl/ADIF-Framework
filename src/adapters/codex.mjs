@@ -1,15 +1,17 @@
 import path from 'node:path';
 import { addHooks, installedEvents, parseConfig, removeHooks } from '../hooks-config.mjs';
 import { managedFile, readText } from '../files.mjs';
-import { codexAgents, teamPolicy } from '../team.mjs';
+import { LEGACY_AGENTS, codexAgents, teamPolicy } from '../team.mjs';
 
 const BEGIN = '<!-- ADIF:BEGIN -->';
 const END = '<!-- ADIF:END -->';
 const BLOCK = new RegExp(`\\n?${BEGIN}[\\s\\S]*?${END}\\n?`);
 const MATCHERS = { SessionStart: '', UserPromptSubmit: '', PreToolUse: 'Bash', PostToolUse: 'Bash|apply_patch', Stop: '' };
 
-const teamFiles = (dir, ctx) =>
-  codexAgents().flatMap(({ name, text }) => managedFile(path.join(dir, 'agents', name), ctx?.team ? text : null));
+const teamFiles = (dir, ctx) => [
+  ...codexAgents().flatMap(({ name, text }) => managedFile(path.join(dir, 'agents', name), ctx?.team ? text : null)),
+  ...LEGACY_AGENTS.codex.flatMap((name) => managedFile(path.join(dir, 'agents', name), null)),
+];
 
 export default {
   id: 'codex',

@@ -13,10 +13,10 @@ export function isPlanFile(tool, file) {
   return !links.some(Boolean);
 }
 
-/** A worker only starts from a saved plan, since it sees nothing else. */
+/** A dev only starts from a saved plan, since it sees nothing else. */
 export function reviewDelegation(input) {
-  if (input?.subagent_type !== 'adif-worker') return null;
+  if (input?.subagent_type !== 'adif-dev') return null;
   const mentioned = String(input.prompt ?? '').match(/[\w.-]+\.md\b/g) ?? [];
   if (mentioned.some((name) => fs.existsSync(path.join(PLANS, name)))) return null;
-  return `adif-worker needs an approved plan. Save it in ${PLANS} and include its path in the prompt.`;
+  return `adif-dev needs an approved plan. Save it in ${PLANS} and include its path in the prompt.`;
 }

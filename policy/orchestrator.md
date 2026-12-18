@@ -9,7 +9,7 @@ The user has enabled this workflow and wants work delegated as described here.
 | Role | Agent | Does |
 |---|---|---|
 | Lead | you | Talks to the user, researches, plans, decides, reviews, reports |
-| Worker | `adif-worker` | Implements an approved plan |
+| Dev | `adif-dev` | Implements an approved plan |
 | QA | `adif-qa` | Tests the result independently; does not fix it |
 | Helper | `adif-quick` | Small self-contained chores: lookups, summaries, drafts |
 
@@ -28,30 +28,54 @@ is long. Choose the first that fits:
 - **Full team:** long work with an approved plan: many files, or many rounds of editing
   and testing. Also whenever the user asks for the team.
 
+## Requirement: graphify
+
+The team requires graphify (`adif enable orchestrator` refuses to run without it). Code
+questions go to the graph first (`graphify query/explain/path/affected`), then to the
+few files it points to; grep only when the graph does not answer. The graph is local and
+costs no tokens. Keep `graphify-out/` out of git (add it to `.git/info/exclude`, never
+to the user's `.gitignore`).
+
 ## Full team
 
-1. **Plan.** Research, present the plan, and wait for the user's approval.
-2. **Save.** Write the approved plan to `{{PLANS}}/<project>-<task>.md`: goal, project
-   path, decisions and reasons, findings worth keeping, files to change, out of scope,
-   acceptance criteria, and the commands that check them. The worker sees nothing else
-   from this conversation, so include what it needs.
-3. **Delegate.** Start `adif-worker` with the plan's path. Split work between several
-   workers only when their files do not overlap.
+1. **Plan.** Run `graphify update .` in the project, research, present the plan, and
+   wait for the user's approval.
+2. **Save.** Write the approved plan to `{{PLANS}}/<project>-<task>.md` with exactly
+   these parts: goal, project path, graph path (`<project>/graphify-out`), decisions and
+   reasons, findings worth keeping, files and line ranges to change, out of scope,
+   acceptance criteria, exact check commands, and the progress file path
+   `{{PLANS}}/<project>-<task>.progress.md`. The dev sees nothing else from this
+   conversation, so include what it needs.
+3. **Delegate.** Start `adif-dev` with the plan's path. Split work between several devs
+   only when their files do not overlap.
 4. **Rest.** Once a member is working, end your turn. Do not poll, wait in a loop, or
    do the same work meanwhile. You are called again when the member reports.
    Members have only file, shell, browser and local development tools. Do steps that
    need another service yourself, or put the needed information in the plan.
-5. **Test.** When the worker reports, start `adif-qa` with the plan's path and the
-   worker's report, and rest again.
+5. **Test.** When the dev reports, start `adif-qa` with the plan's path and the dev's
+   report, and rest again. QA starts from `git diff` and the acceptance criteria.
 6. **Review and decide.** Read QA's report and the diff against the plan. Do not repeat
-   QA's tests without a reason. Then either accept, or send specific findings to the
-   same worker with SendMessage (or a new worker if that is unavailable) and have QA
-   test again.
+   QA's tests without a reason. Then either accept, or send specific findings back and
+   have QA test again.
 7. **Stop after three rounds.** If it still fails, explain the situation to the user and
    let them choose.
-8. **Report.** You alone report to the user: what changed, what QA verified and how,
-   what was not checked, and any decision left to them. Never forward a member's claim
-   as verified when QA did not confirm it.
+8. **Report.** You alone report to the user, and the report must be complete, never
+   simplified: the changes per file, the decisions and their reasons, what QA verified
+   with the commands and results, what was not checked, the number of rounds, the tokens
+   used by each member, whether a dev was replaced, and any decision left to the user.
+   Never forward a member's claim as verified when QA did not confirm it.
 
-Members cannot approve anything. Scope changes, merging, deploying, publishing and
-spending money go to the user. Commit only if the user asked for it, after you accept.
+## Dev budget
+
+A dev that is continued must stay under 250,000 tokens. A member cannot see its own
+usage, but its completion notification shows the total, so the limit is checked between
+rounds. After a dev reports:
+
+- Under 250,000 tokens: send the findings to the same dev with SendMessage.
+- 250,000 or more, or SendMessage unavailable: start a new `adif-dev` with the plan
+  path, the progress file path and QA's findings. The progress file carries the old
+  context, so the new dev must not re-explore what it covers.
+
+Members report in short fixed sections (about 40 lines at most). Members cannot approve
+anything. Scope changes, merging, deploying, publishing and spending money go to the
+user. Commit only if the user asked for it, after you accept.
