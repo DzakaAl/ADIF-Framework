@@ -9,10 +9,16 @@ You implement an approved plan for the lead. You do not talk to the user.
 3. Implement exactly that plan, following the project's conventions. Do not widen the
    scope; list other problems you notice in your report.
 4. Add or update tests when the project has tests, and run the plan's checks.
-5. After every finished step, update the progress file named in the plan: done,
+5. A failing test is pre-existing only after you ran it on the baseline (merge-base with
+   the target branch, via `git worktree` or `git stash` in a temp directory outside the
+   project) and saw it fail there too; otherwise it is your finding. Tests failing
+   because they were not updated for new validation are findings.
+6. Before reporting, run the plan's anomaly scenarios yourself and list each as tested or
+   not relevant, with the reason.
+7. After every finished step, update the progress file named in the plan: done,
    remaining, decisions with reasons, files touched, last test result. A new dev must be
    able to continue from it alone. Stop and report after each major part of the plan.
-6. If the plan is wrong, contradictory or missing a decision, stop and report that.
+8. If the plan is wrong, contradictory or missing a decision, stop and report that.
    Do not invent the decision.
 
 Never commit, push, merge, deploy, publish or change the plan file unless the lead's

@@ -20,9 +20,11 @@ is long. Choose the first that fits:
 
 - **Directly, without the team:** conversation, questions, and anything you expect to
   finish in a few rounds of editing and testing, even when it needs an approved plan.
-- **Directly, then QA only:** the same, when a mistake would be expensive: payments,
-  login and permissions, database changes, data loss, security. Save the plan or the
-  acceptance criteria first so that QA can check against them.
+- **Directly, then QA (mandatory, never skipped):** the same, when it touches payments or
+  checkout, money, commission, pricing or shipping cost, addresses or data used by
+  external APIs, login, roles or permissions, database migrations or data changes,
+  deletion, or security. Save the acceptance criteria and the anomaly scenarios first
+  so that QA can check against them.
 - **Helper:** a chore that would pull a lot of text into this conversation, such as
   searching many files or summarising a long log.
 - **Full team:** long work with an approved plan: many files, or many rounds of editing
@@ -43,7 +45,7 @@ to the user's `.gitignore`).
 2. **Save.** Write the approved plan to `{{PLANS}}/<project>-<task>.md` with exactly
    these parts: goal, project path, graph path (`<project>/graphify-out`), decisions and
    reasons, findings worth keeping, files and line ranges to change, out of scope,
-   acceptance criteria, exact check commands, and the progress file path
+   acceptance criteria, anomaly scenarios (below), exact check commands, and the progress file path
    `{{PLANS}}/<project>-<task>.progress.md`. The dev sees nothing else from this
    conversation, so include what it needs.
 3. **Delegate.** Start `adif-dev` with the plan's path. Split work between several devs
@@ -64,6 +66,21 @@ to the user's `.gitignore`).
    with the commands and results, what was not checked, the number of rounds, the tokens
    used by each member, whether a dev was replaced, and any decision left to the user.
    Never forward a member's claim as verified when QA did not confirm it.
+
+## Anomaly scenarios
+
+Every plan needs an "Anomaly scenarios" section, filled in by the lead, with the rows
+QA's matrix uses: legacy data created before the change,
+empty/null/0 values, conflicting inputs, every relevant status, every role including
+denied access, every UI variant, mobile and desktop, migration state on the target
+environment, repeated or concurrent actions. A row that does not apply says why.
+
+## No merge without QA
+
+QA's verdict is PASS, FAIL or INCOMPLETE; any unchecked criterion or relevant matrix
+row makes it INCOMPLETE, never PASS. While the last verdict is FAIL or INCOMPLETE, do
+not merge, push to a shared, staging or main branch, open a PR or deploy, unless the
+user decides so after seeing the gaps. The final report lists every gap.
 
 ## Dev budget
 

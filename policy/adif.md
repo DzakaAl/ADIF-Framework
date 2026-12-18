@@ -42,6 +42,9 @@ one recommendation, with alternatives only when the trade-off is real.
 
 - Run the checks that cover the change, and add tests for new behaviour where the
   project has tests.
+- For payments, money, addresses, permissions, migrations or deletion, list the anomaly
+  scenarios (legacy data, empty or zero values, conflicting inputs, every status and
+  role, mobile and desktop) and verify each yourself before calling it done.
 - Report results as they are, including failures and anything not checked. Never
   claim something works without having seen it work.
 

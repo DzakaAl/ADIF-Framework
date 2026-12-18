@@ -78,6 +78,10 @@ the lead sent it back, QA passed the second version, and the lead reported.
   reports it. A continued dev is kept under 250,000 tokens: the lead checks the total in
   the member's completion notification between rounds and otherwise starts a new dev from
   the progress file. This is an instruction to the model, not enforced, and has not been measured.
+- The merge gate (team on, code changed, `git merge`, `gh pr create` or a push to
+  staging/main/master/production/develop) reminds the agent once when the transcript has no
+  QA result with `Verdict: PASS` after the last code change. It matches command text and
+  transcript wording, so it is a reminder, not a block, and can miss unusual commands.
 - Members can use files, the shell, browser tools and lerd, but no other MCP servers
   or skills.
 - Codex model names are fixed in `src/team.mjs` and need updating when models change.

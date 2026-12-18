@@ -51,6 +51,7 @@ Then start a new Claude Code session. To see what would change first, run
 | Commit containing credentials | Asks you |
 | Commit containing leftover debug output | Sent back to the agent once |
 | Code changed but no check passed | Reminds the agent once |
+| Team on, code changed, merge or publish attempted without a QA PASS | Reminds the agent once |
 | Interface changed but not viewed in a browser | Reminds the agent once |
 | Installing a vulnerable, abandoned or unknown package (optional) | Asks you |
 
@@ -73,6 +74,10 @@ You <-> Lead: research, plan, your approval
         Lead: reviews, then accepts or sends it back (up to three rounds)
 You <-  Lead: final report
 ```
+
+QA fills an anomaly matrix (legacy data, empty values, every status and role, mobile
+and desktop, and more) and returns PASS, FAIL or INCOMPLETE; anything unchecked is
+INCOMPLETE, and the lead does not merge or publish on FAIL or INCOMPLETE without your decision.
 
 | Role | Claude Code | Codex (untested) |
 |---|---|---|

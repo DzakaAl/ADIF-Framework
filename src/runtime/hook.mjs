@@ -1,6 +1,7 @@
 // Entry point for agent hooks: one JSON event on stdin, at most one JSON
 // response on stdout. Any internal failure is silent so the agent keeps working.
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { reviewCommit } from './commit.mjs';
@@ -8,7 +9,7 @@ import { assess, commandOf, commandsIn } from './guard.mjs';
 import { describeNote, loadNote, saveNote } from './notes.mjs';
 import { packagesIn, reviewPackages } from './packages.mjs';
 import { ADIF_HOME, detectUi, findRepository, generalPreferences, uiPreferences } from './preferences.mjs';
-import { contextSize } from './transcript.mjs';
+import { contextSize, qaPassedSince } from './transcript.mjs';
 import { isPlanFile, reviewDelegation } from './team.mjs';
 import { describeProject, detectProject } from './project.mjs';
 import { findSecretInPrompt, redact } from './secrets.mjs';
@@ -57,6 +58,34 @@ const runsCheck = (command) => commandsIn(command).some((words) => CHECK.test(wo
 const readConfig = () => {
   try { return JSON.parse(fs.readFileSync(path.join(ADIF_HOME, 'config.json'), 'utf8')) ?? {}; } catch { return {}; }
 };
+
+const PROTECTED = /^(staging|main|master|production|develop)$/;
+
+function currentBranch(cwd) {
+  try { return execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).trim(); } catch { return ''; }
+}
+
+// Merges, PRs and pushes to a shared branch; a bare push counts when the current branch is shared.
+function publishes(words, cwd) {
+  if (words[0] !== 'git' && !(words[0] === 'gh' && words[1] === 'pr' && words[2] === 'create')) return false;
+  if (words[0] === 'gh') return true;
+  if (words[1] === 'merge') return !words.some((w) => w === '--abort' || w === '--quit');
+  if (words[1] !== 'push' || words.includes('--delete') || words.includes('-d')) return false;
+  const args = words.slice(2).filter((w) => !w.startsWith('-'));
+  const refs = args.slice(1);
+  if (!refs.length) return PROTECTED.test(currentBranch(cwd));
+  return refs.some((ref) => PROTECTED.test(ref.split(':').pop().replace(/^\+/, '').replace(/^refs\/heads\//, '')) || (ref === 'HEAD' && PROTECTED.test(currentBranch(cwd))));
+}
+
+// Team on, code changed, and no QA PASS since: say so once. Never blocks.
+function reviewMerge(session, command, transcript, cwd) {
+  if (!session || readConfig().orchestrator !== true) return null;
+  if (!commandsIn(command).some((words) => publishes(words, cwd))) return null;
+  const state = readState(session);
+  if (!state.codeAt || state.gate === state.codeAt || qaPassedSince(transcript, state.codeAt)) return null;
+  writeState(session, { ...state, gate: state.codeAt });
+  return preToolUse({ additionalContext: 'ADIF: code changed in this session and no adif-qa result with "Verdict: PASS" was seen since. Do not merge, push to a shared branch, open a PR or deploy while the last verdict is FAIL or INCOMPLETE or QA has not run, unless the user decided so after seeing the gaps. Run QA, or tell the user plainly what was not verified.' });
+}
 
 const preToolUse = (fields) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...fields } });
 
@@ -139,7 +168,7 @@ const handlers = {
     };
   },
 
-  async PreToolUse({ session_id, tool_name, tool_input, cwd }, agent) {
+  async PreToolUse({ session_id, tool_name, tool_input, cwd, transcript_path }, agent) {
     const reason = assess(tool_name, tool_input, cwd);
     if (reason) return confirm(reason, agent);
     if (['Agent', 'Task'].includes(tool_name)) {
@@ -155,6 +184,9 @@ const handlers = {
     const leftovers = reviewDebug(session_id, debug);
     if (leftovers) return leftovers;
 
+    const gate = reviewMerge(session_id, command, transcript_path, cwd);
+    if (gate) return gate;
+
     if (!readConfig().packageCheck || !packagesIn(command).length) return null;
     const { problems, notes } = await reviewPackages(command, cwd);
     if (problems.length) return confirm(list([...problems, ...notes]), agent);
@@ -168,12 +200,12 @@ const handlers = {
     const ui = files.some(isUi);
     const state = readState(session_id);
     const next = { ...state };
-    if (code) next.code = state.code ?? 'changed';
+    if (code) { next.code = state.code ?? 'changed'; next.codeAt = Date.now(); }
     if (ui) next.view = state.view ?? 'changed';
     if (runsCheck(commandOf(tool_name, tool_input))) delete next.code;
     if (BROWSER.test(tool_name)) delete next.view;
     if (files[0]) next.root = findRepository(path.dirname(path.resolve(cwd, files[0]))) ?? path.resolve(cwd);
-    if (next.code !== state.code || next.view !== state.view || next.root !== state.root) writeState(session_id, next);
+    if (next.codeAt !== state.codeAt || next.code !== state.code || next.view !== state.view || next.root !== state.root) writeState(session_id, next);
     return null;
   },
 
