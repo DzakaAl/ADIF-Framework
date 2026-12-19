@@ -24,7 +24,7 @@ export function writeText(file, text) {
   }
 }
 
-export const isManaged = (text) => /^(<!-- |# |---\n# )Managed by ADIF\./.test(text ?? '');
+export const isManaged = (text) => /^(<!-- |# |\/\/ |---\n# )Managed by ADIF\./.test(text ?? '');
 
 /** Plans one file that belongs entirely to ADIF; `text` null removes it. */
 export function managedFile(file, text) {

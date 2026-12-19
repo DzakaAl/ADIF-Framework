@@ -88,8 +88,8 @@ A dev that is continued must stay under 250,000 tokens. A member cannot see its 
 usage, but its completion notification shows the total, so the limit is checked between
 rounds. After a dev reports:
 
-- Under 250,000 tokens: send the findings to the same dev with SendMessage.
-- 250,000 or more, or SendMessage unavailable: start a new `adif-dev` with the plan
+- Under 250,000 tokens: send the findings to the same dev (SendMessage in Claude Code; the equivalent in other agents, otherwise start a new dev).
+- 250,000 or more, or no way to continue the same dev: start a new `adif-dev` with the plan
   path, the progress file path and QA's findings. The progress file carries the old
   context, so the new dev must not re-explore what it covers.
 

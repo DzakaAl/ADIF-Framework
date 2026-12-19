@@ -1,6 +1,8 @@
 import path from 'node:path';
 import claude from './claude.mjs';
 import codex from './codex.mjs';
+import antigravity from './antigravity.mjs';
+import opencode from './opencode.mjs';
 
 // Detected so users get an honest answer, but ADIF does not modify them.
 const cursor = {
@@ -23,4 +25,4 @@ const claudeDesktop = {
   })[platform] ?? path.join(home, '.config', 'Claude'),
 };
 
-export const adapters = [claude, codex, cursor, claudeDesktop];
+export const adapters = [claude, codex, antigravity, opencode, cursor, claudeDesktop];

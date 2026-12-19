@@ -96,6 +96,50 @@ the lead sent it back, QA passed the second version, and the lead reported.
 - **Limitations:** hooks cannot ask for confirmation, so risky commands are refused
   and you run them yourself. File reads outside the shell are not checked.
 
+## Antigravity CLI: experimental
+
+Installed with `adif install --agent antigravity` (never automatic). Files, under
+`~/.gemini/config` (or `$ANTIGRAVITY_GEMINI_DIR/config`): `rules/adif.md`, the key `adif`
+in `hooks.json` (your other hook names are untouched) and, with the team on,
+`rules/adif-team.md` and `agents/adif-{dev,qa,quick}.md`. `GEMINI.md` is not edited.
+
+Tested live with agy 1.5.14 in a temporary home: the rules load, the hooks fire with the
+documented payloads, a risky command is held for confirmation (`force_ask`, so a saved
+"always allow" rule does not skip it), a prompt with a credential is stopped before the
+model runs, the session scan is injected, and the team agents are listed.
+
+- With `--dangerously-skip-permissions`, Antigravity ignores `force_ask` (verified live), and the
+  hook input does not say that permissions are skipped. ADIF looks for the flag on its parent
+  processes (`/proc` on Linux, `ps` on macOS, up to 8 levels) and then denies instead of asking,
+  telling the user to confirm in chat. If the check fails it keeps `force_ask`. A skip set in a
+  settings file is not detected.
+- Fails open: a crash or unreadable input prints nothing and exits 0.
+- Context ADIF adds before a file edit (UI preferences) is dropped: Antigravity accepts
+  injected context only from SessionStart and PreInvocation.
+- Agents omit `model`, so they inherit the session's model. QA has no `edit_file` or
+  `write_file`, but it can run commands, as with Claude Code.
+- Tool names and arguments were read from live hook payloads (`run_command`/`CommandLine`,
+  `read_file` and `write_file`/`Path`) and from the binary's documentation; file edit tools
+  seen only in documentation are mapped but unverified.
+
+## OpenCode: experimental
+
+Installed with `adif install --agent opencode`. Files, under `~/.config/opencode`
+(`$OPENCODE_CONFIG_DIR` or `$XDG_CONFIG_HOME` are respected): an ADIF block in `AGENTS.md`
+(your content is kept), `plugins/adif.js` and, with the team on, `agents/adif-*.md`.
+`opencode.json` is not edited.
+
+Verified with opencode 1.19.6: the plugin is discovered, the agents load, and QA has
+`edit` denied. Not verified live: the hooks firing inside a model run, because the free
+models were out of quota. The plugin is covered by tests that import it and call its hooks.
+
+- No confirmation: plugins cannot ask the user, so a risky action is refused with the
+  reason, and the user can run it themselves.
+- Prompt credential check uses `chat.message` and session scan uses
+  `experimental.chat.system.transform`; the latter is marked experimental upstream.
+- Not covered: tool calls made by subagents (upstream issue anomalyco/opencode#5894), and
+  end-of-turn reminders, because OpenCode has no hook that keeps the agent working.
+
 ## Codex Desktop: not integrated
 
 The documentation does not say clearly whether it shares the CLI configuration.

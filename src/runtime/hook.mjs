@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { reviewCommit } from './commit.mjs';
+import { fromAntigravity, toAntigravity } from './antigravity.mjs';
 import { assess, commandOf, commandsIn } from './guard.mjs';
 import { describeNote, loadNote, saveNote } from './notes.mjs';
 import { packagesIn, reviewPackages } from './packages.mjs';
@@ -89,8 +90,8 @@ function reviewMerge(session, command, transcript, cwd) {
 
 const preToolUse = (fields) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...fields } });
 
-// Claude can ask the user; Codex can only refuse.
-const confirm = (reason, agent) => preToolUse(agent === 'claude'
+// Claude and Antigravity can ask the user; Codex and OpenCode can only refuse.
+const confirm = (reason, agent) => preToolUse(['claude', 'antigravity'].includes(agent)
   ? { permissionDecision: 'ask', permissionDecisionReason: `ADIF: ${reason}. Confirm that this is intended.` }
   : { permissionDecision: 'deny', permissionDecisionReason: `ADIF: ${reason}. Use a safer alternative, or tell the user why it is needed so they can run it themselves.` });
 
@@ -256,9 +257,13 @@ const handlers = {
 };
 
 try {
-  const event = JSON.parse(fs.readFileSync(0, 'utf8'));
-  const response = await handlers[event.hook_event_name]?.({ ...event, cwd: event.cwd || process.cwd() }, process.argv[2] ?? 'claude');
-  if (response) process.stdout.write(JSON.stringify(response));
+  const agent = process.argv[2] ?? 'claude';
+  const raw = JSON.parse(fs.readFileSync(0, 'utf8'));
+  // Antigravity events are translated both ways; the others already speak Claude's JSON.
+  const event = agent === 'antigravity' ? fromAntigravity(raw) : raw;
+  const response = event && await handlers[event.hook_event_name]?.({ ...event, cwd: event.cwd || process.cwd() }, agent);
+  const output = agent === 'antigravity' ? toAntigravity(response, event?.hook_event_name) : response;
+  if (output) process.stdout.write(JSON.stringify(output));
 } catch (error) {
   if (process.env.ADIF_DEBUG) process.stderr.write(`${error.stack}\n`);
 }

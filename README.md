@@ -106,6 +106,8 @@ lead uses it only for long work or when you ask. See the
 |---|---|
 | Claude Code CLI | Supported, tested with 2.1.346 on Linux |
 | Codex CLI | Experimental and untested: `adif install --agent codex` |
+| Antigravity CLI (`agy`) | Experimental, tested live with 1.5.14: `adif install --agent antigravity` |
+| OpenCode | Experimental, tested with 1.19.6 but not live with a model: `adif install --agent opencode` |
 | Cursor, Claude Desktop, Codex Desktop | Not integrated yet |
 
 Details are in [capabilities and limitations](docs/capabilities.md). The automated
