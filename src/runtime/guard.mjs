@@ -40,13 +40,13 @@ export function parse(text) {
   const commands = [];
   const nested = [];
   const pending = [];
-  let current = { words: [], piped: false, input: '' };
+  let current = { words: [], piped: false, redirected: false, reads: false, input: '' };
   let word = null;
   const endWord = () => { if (word !== null) current.words.push(word); word = null; };
   const endCommand = (piped = false) => {
     endWord();
     if (current.words.length) commands.push(current);
-    current = { words: [], piped, input: '' };
+    current = { words: [], piped, redirected: false, reads: false, input: '' };
   };
   // `NAME=$(...)` captures output instead of showing it.
   const substitute = (i) => {
@@ -111,6 +111,8 @@ export function parse(text) {
         i += last < 0 ? text.length : lines.slice(0, last + 1).join('\n').length + 1;
       }
     } else if (c === ' ' || c === '\t' || c === '<' || c === '>') {
+      if (c === '>' && !/(^|\s)2$/.test(text.slice(Math.max(0, i - 2), i))) current.redirected = true;
+      if (c === '<') current.reads = true;
       endWord();
     } else if (c === '&' && (text[i - 1] === '>' || text[i + 1] === '>')) {
       endWord();
@@ -142,11 +144,21 @@ export function stripWrappers(words) {
 const hasFlag = (args, short, long) =>
   args.some((a) => (long && a === long) || (short && /^-[a-zA-Z]+$/.test(a) && a.includes(short)));
 
+// Working copies that agents make for themselves, such as ~/.cache/shop-qa-a1.
+function isAgentScratch(resolved) {
+  const [top, name] = path.relative(os.homedir(), resolved).split(path.sep);
+  return top === '.cache' && /^[\w.-]+$/.test(name ?? '') && /(^|[-_.])(qa|dev|lead|tmp)\d*([-_.]|$)/.test(name);
+}
+
 function isBroadDelete(target, cwd) {
   if (target.startsWith('\0')) return false;
-  if (/^(~|\$)/.test(target)) return true;
-  const resolved = path.resolve(cwd, target.replace(/\/?\*+$/, '') || (target.startsWith('/') ? '/' : '.'));
+  const inHome = /^(~|\$HOME|\$\{HOME\})(?=\/|$)/.exec(target);
+  if (!inHome && /^(~|\$)/.test(target)) return true;
+  const full = inHome ? os.homedir() + target.slice(inHome[0].length) : target;
+  const resolved = path.resolve(cwd, full.replace(/\/?\*+$/, '') || (full.startsWith('/') ? '/' : '.'));
   if (path.basename(resolved) === '.git') return true;
+  if (!/[$\0{]/.test(full) && isAgentScratch(path.resolve(cwd, full))) return false;
+  if (inHome) return true;
   const tmp = [os.tmpdir(), '/tmp', '/var/tmp'];
   if (tmp.some((dir) => resolved.startsWith(dir + path.sep))) return false;
   return !resolved.startsWith(path.resolve(cwd) + path.sep);
@@ -216,7 +228,39 @@ function hidesValues(name, args) {
   return false;
 }
 
-function assessCommand({ words, piped, input }, cwd, hidden) {
+// Filters that never show a value. Only these exact forms count.
+function isMask([name, ...args]) {
+  const line = args.join(' ');
+  if (name === 'cut') return /^(-d ?= -f ?1|-f ?1 -d ?=)$/.test(line);
+  if (name === 'wc') return args.every((a) => /^-[lwc]+$/.test(a));
+  if (name === 'grep') return args.length === 2 && /^-[cq]$/.test(args[0]) && !args[1].startsWith('-');
+  if (name !== 'sed') return false;
+  const extended = /^-[Er]$/.test(args[0] ?? '');
+  const script = /^s([/#|,])=\.([*+])\1(?:(?!\1)[^\\&$\0\n])*\1g?$/.exec(args[extended ? 1 : 0] ?? '');
+  // Without -E a plus sign is an ordinary character, so nothing would be replaced.
+  return args.length === (extended ? 2 : 1) && Boolean(script) && (script[2] === '*' || extended);
+}
+
+// `grep X .env | sed 's/=.*/=…/'`: whole lines of a .env file go straight into
+// a command that hides the values. Anything that could reshape a line is not accepted.
+function isMasked(name, args, redirected, next) {
+  if (redirected || !next?.piped || !isMask(next.words)) return false;
+  if (args.some((a) => isSecretPath(a) && !path.posix.basename(a).startsWith('.env'))) return false;
+  const flags = args.filter((a) => a.startsWith('-'));
+  if (name === 'cat') return true;
+  if (name === 'grep') return !flags.some((a) => a.startsWith('--') || /^-[a-zA-Z]*o/.test(a));
+  if (name === 'head' || name === 'tail') return flags.every((a) => /^-(n?\d*)$/.test(a));
+  if (name === 'sed') return flags.length === 1 && args[0] === '-n' && /^\d+(,(\d+|\$))?p$/.test(args[1] ?? '');
+  return false;
+}
+
+// Position of the search pattern in grep's arguments; it is text, not a file.
+function patternIndex(name, args, reads) {
+  if (!/^[ef]?grep$/.test(name) || reads || args.some((a) => /^-[a-zA-Z]*[ef]|^--([rf]|$)/.test(a))) return -1;
+  return args.findIndex((a) => !a.startsWith('-'));
+}
+
+function assessCommand({ words, piped, redirected, reads, input }, cwd, hidden, next) {
   const [program, ...args] = stripWrappers(words);
   if (!program) return null;
   const name = path.posix.basename(program);
@@ -248,35 +292,99 @@ function assessCommand({ words, piped, input }, cwd, hidden) {
   const production = assessProduction(name, args);
   if (production) return production;
 
-  if (hidden || NAME_ONLY.has(name) || hidesValues(name, args)) return null;
+  if (hidden || NAME_ONLY.has(name) || hidesValues(name, args) || isMasked(name, args, redirected, next)) return null;
+  const pattern = patternIndex(name, args, reads);
   const sources = name === 'cp' || name === 'mv' ? args.slice(0, -1) : args;
-  if (sources.some((a, i) => isSecretPath(a) && !/^--?env-file$/.test(sources[i - 1] ?? '')))
+  if (sources.some((a, i) => i !== pattern && isSecretPath(a) && !/^--?(env-file|exclude)$/.test(sources[i - 1] ?? '')))
     return 'this reads a file that usually contains secrets';
   return null;
 }
 
+const MAX_VALUES = 20;
+const MAX_VERSIONS = 60;
+const VARIABLE = /\$(?:\{(\w+)\}|(\w+))/g;
+
 // Fills in variables the same command line assigned from plain values, so
 // `T=/tmp/x; rm -rf "$T"` is judged by its real target. Others stay as they are.
-function expand(word, variables) {
-  return word.replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => variables.get(a ?? b) ?? all);
+// A variable can have several possible values: the result is one version of the
+// command per combination, so a safe value never hides a risky one.
+function expand(source, variables) {
+  const single = new Map([...variables].filter(([, values]) => values.length === 1).map(([name, [value]]) => [name, value]));
+  const used = new Set();
+  for (const word of source) for (const [, a, b] of word.matchAll(VARIABLE)) if (variables.has(a ?? b) && !single.has(a ?? b)) used.add(a ?? b);
+  let choices = [single];
+  for (const name of used) {
+    const values = variables.get(name);
+    // Too many combinations: vary one variable at a time.
+    if (choices.length * values.length > MAX_VERSIONS) {
+      return [fill(source, single), ...[...used].flatMap((only) => variables.get(only).map((value) => fill(source, new Map(single).set(only, value))))];
+    }
+    choices = choices.flatMap((choice) => values.map((value) => new Map(choice).set(name, value)));
+  }
+  return choices.map((choice) => fill(source, choice));
 }
 
-function assessShell(text, cwd, depth = 0, hidden = false) {
+const fill = (words, choice) => words.map((word) => word.replace(VARIABLE, (all, a, b) => choice.get(a ?? b) ?? all));
+
+// Whether anything besides a `for` header may change the variable: `d=`, `d+=`,
+// `read d`, `unset d`, `printf -v d`. When in doubt the answer is yes.
+function isChanged(name, commands) {
+  const change = new RegExp(`^(-[a-zA-Z]+)?${name}$|(^|[^\\w$])${name}(\\+?=|\\[)`);
+  return commands.some(({ words }) => words.some((word, i) => !(words[i - 1] === 'for') && change.test(word)));
+}
+
+function assessShell(text, cwd, depth = 0, hidden = false, inherited = new Map()) {
   if (depth > 5) return null;
   const { commands, nested } = parse(text);
-  const variables = new Map();
-  for (const command of commands) {
-    const words = command.words.map((word) => expand(word, variables));
-    const assigned = words[0] === 'export' ? words.slice(1) : words;
-    if (assigned.every((word) => /^\w+=/.test(word))) {
-      for (const word of assigned) variables.set(word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1));
+  const variables = new Map(inherited);
+  // Every value a variable had, plus "unknown", for $(...) bodies: their position is not tracked.
+  const everything = new Map(inherited);
+  const assign = (name, values) => {
+    const unique = [...new Set(values)];
+    const kept = unique.length <= MAX_VALUES + 2 && unique.every((v) => v.length < 4096) ? unique : [`$${name}`, ...unique.filter((v) => v.length < 4096 && isSecretPath(v)).slice(0, 1)];
+    variables.set(name, kept);
+    everything.set(name, [...new Set([`$${name}`, ...(everything.get(name) ?? []), ...kept])].slice(0, MAX_VERSIONS));
+  };
+  const loops = [];
+
+  for (const [index, command] of commands.entries()) {
+    const versions = expand(command.words, variables);
+    const start = command.words.findIndex((word) => !/^([{!]|then|do|else)$/.test(word));
+    const [keyword, name] = command.words.slice(Math.max(start, 0));
+
+    if (keyword === 'done') {
+      // The loop may not have run, so afterwards the old and unknown values count too.
+      const loop = loops.pop();
+      if (loop?.name) assign(loop.name, [`$${loop.name}`, ...loop.before, ...variables.get(loop.name)]);
+    } else if (['while', 'until', 'select'].includes(keyword)) loops.push({});
+    else if (keyword === 'for' && /^\w+$/.test(name ?? '')) {
+      const before = variables.get(name) ?? [];
+      const values = command.words.slice(Math.max(start, 0) + 3);
+      const plain = values.length > 0 && values.length <= MAX_VALUES && !values.some((v) => !v || /[$\0*?[{\s]/.test(v)) && !isChanged(name, commands);
+      loops.push({ name, before });
+      assign(name, plain ? values : [`$${name}`, ...before]);
+      if (plain) continue;
+    }
+
+    const assigned = (words) => (words[0] === 'export' ? words.slice(1) : words);
+    if (versions.every((words) => assigned(words).every((word) => /^\w+=/.test(word)))) {
+      const values = new Map();
+      for (const words of versions) {
+        const last = new Map(assigned(words).map((word) => [word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)]));
+        for (const [key, value] of last) values.set(key, [...(values.get(key) ?? []), value]);
+      }
+      for (const [key, all] of values) assign(key, all);
       continue;
     }
-    const reason = assessCommand({ ...command, words }, cwd, hidden);
-    if (reason) return reason;
+    for (const words of versions) {
+      const reason = assessCommand({ ...command, words }, cwd, hidden, commands[index + 1]);
+      if (reason) return reason;
+    }
+    const [program, ...args] = stripWrappers(command.words);
+    if (program === 'read') for (const arg of args) if (variables.has(arg)) assign(arg, [`$${arg}`]);
   }
   for (const { body, captured } of nested) {
-    const reason = assessShell(body, cwd, depth + 1, hidden || captured);
+    const reason = assessShell(body, cwd, depth + 1, hidden || captured, everything);
     if (reason) return reason;
   }
   return null;
