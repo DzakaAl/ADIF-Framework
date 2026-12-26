@@ -199,9 +199,14 @@ async function loadPlugin(s) {
   return mod.ADIF({ directory: os.tmpdir() });
 }
 
-test('opencode plugin: throws on a dangerous command, not on a safe one, and fails open', async () => {
+test('opencode plugin: throws on a dangerous command, not on a safe one, and fails open', async (t) => {
   const s = sandbox();
   s.run('install', '--agent', 'opencode');
+  s.write('.adif/preferences/general.md', 'Answer briefly.');
+  // The plugin starts the hook with this process's environment, so point it at the sandbox.
+  const saved = process.env.ADIF_HOME;
+  process.env.ADIF_HOME = s.at('.adif');
+  t.after(() => { if (saved === undefined) delete process.env.ADIF_HOME; else process.env.ADIF_HOME = saved; });
   const plugin = await loadPlugin(s);
   const before = plugin['tool.execute.before'];
   await assert.rejects(before({ tool: 'bash', sessionID: 'a' }, { args: { command: 'git push --force origin main' } }), /force push/);
@@ -214,6 +219,7 @@ test('opencode plugin: throws on a dangerous command, not on a safe one, and fai
   await plugin['experimental.chat.system.transform']({ sessionID: 'b' }, output);
   await plugin['experimental.chat.system.transform']({ sessionID: 'b' }, output);
   assert.equal(output.system.length, 1);
+  assert.match(output.system[0], /Answer briefly/);
   fs.rmSync(s.at('.adif/runtime/hook.mjs'));
   await before({ tool: 'bash', sessionID: 'a' }, { args: { command: 'git push --force origin main' } });
 });
