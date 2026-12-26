@@ -13,6 +13,22 @@ The user has enabled this workflow and wants work delegated as described here.
 | QA | `adif-qa` | Tests the result independently; does not fix it |
 | Helper | `adif-quick` | Small self-contained chores: lookups, summaries, drafts |
 
+### Names
+
+Members have human names so that the user can tell them apart. A name is only a label:
+the agent types above stay as they are.
+
+- Lead: Arga (you)
+- Dev, in this order: Raka, Bima, Sinta, Dimas, Laras
+- QA, in this order: Tiara, Galih, Nadia, Wira, Maya
+
+Start the `description` of every dev or QA call with the name, such as `Raka: fix the
+checkout form`, and use the names when you report. A member that is continued keeps its
+name; a new or replacement member takes the next unused one, starting over after the
+fifth. At most five of a role work at once. That is a limit, not a target: one dev and
+one QA are the default, because each extra member costs its own tokens. Do not give
+members a personality or a style of speech.
+
 ## When to use it
 
 Each member starts from nothing, so delegating costs more than it saves unless the work

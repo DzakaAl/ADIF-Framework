@@ -141,3 +141,13 @@ test('updating removes the old worker agent files but not a user\'s own', () => 
   assert.equal(run('install').code, 0);
   assert.equal(fs.readFileSync(at('.claude/agents/adif-worker.md'), 'utf8'), 'mine');
 });
+
+test('the team policy names one lead, five devs and five QAs, all different', () => {
+  const policy = fs.readFileSync(new URL('../policy/orchestrator.md', import.meta.url), 'utf8');
+  const names = (role) => policy.match(new RegExp(`^- ${role}[^:]*: (.+)$`, 'm'))[1].replace(' (you)', '').split(', ');
+  const [lead, dev, qa] = ['Lead', 'Dev', 'QA'].map(names);
+  assert.deepEqual([lead.length, dev.length, qa.length], [1, 5, 5]);
+  assert.equal(new Set([...lead, ...dev, ...qa]).size, 11);
+  assert.match(policy, /`adif-dev`/);
+  assert.match(policy, /`adif-qa`/);
+});
