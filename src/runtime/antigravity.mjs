@@ -15,7 +15,7 @@ const FILE_KEYS = ['TargetFile', 'AbsolutePath', 'FilePath', 'file_path', 'path'
 const first = (args, keys) => keys.map((key) => args?.[key]).find((value) => typeof value === 'string');
 
 function toolInput(tool, args = {}) {
-  if (tool === 'Bash') return { command: first(args, ['CommandLine', 'command', 'Command']) ?? '' };
+  if (tool === 'Bash') return { command: first(args, ['CommandLine', 'command', 'Command']) ?? '', ...(typeof args.Cwd === 'string' && { cwd: args.Cwd }) };
   if (tool === 'Agent') return { subagent_type: first(args, ['agent', 'Agent', 'name', 'subagent_type']), prompt: first(args, ['prompt', 'Prompt', 'task', 'Task']) ?? '' };
   const file = first(args, FILE_KEYS);
   return file === undefined ? { ...args } : { ...args, file_path: file };
@@ -35,6 +35,7 @@ export function fromAntigravity(event) {
     cwd: event.cwd,
     prompt: event.lastUserInput,
     tool_name: tool,
+    tool_use_id: event.toolCall?.id,
     tool_input: event.toolCall ? toolInput(tool, event.toolCall.args) : undefined,
     stop_hook_active: event.continuationActive === true,
   };
@@ -70,6 +71,8 @@ export function toAntigravity(response, name) {
   const special = response.hookSpecificOutput;
   if (name === 'PreToolUse') {
     const decision = special?.permissionDecision;
+    // Plain "allow" would leave Antigravity's own prompt in place.
+    if (decision === 'allow') return { decision: 'auto_approve', reason: special.permissionDecisionReason };
     if (decision !== 'ask' && decision !== 'deny') return null;
     const reason = special.permissionDecisionReason;
     if (decision === 'ask' && skipsPermissions()) return { decision: 'deny', reason: `${reason} Permissions are skipped in this session, so ADIF denies instead of asking. Ask the user to confirm in chat, then they can run it themselves or re-run without ${SKIP}.` };

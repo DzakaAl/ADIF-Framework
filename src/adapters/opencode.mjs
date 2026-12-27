@@ -25,13 +25,25 @@ function ask(event) {
 
 const input = (args = {}) => ({ ...args, ...(args.filePath === undefined ? {} : { file_path: args.filePath }) });
 
-export const ADIF = async ({ directory }) => {
+export const ADIF = async ({ directory, client }) => {
   const started = new Set();
+  const approved = new Set();
   return {
     'tool.execute.before': async (event, output) => {
-      const reply = ask({ hook_event_name: 'PreToolUse', session_id: event.sessionID, cwd: directory, tool_name: NAMES[event.tool] ?? event.tool, tool_input: input(output.args) });
+      const reply = ask({ hook_event_name: 'PreToolUse', session_id: event.sessionID, cwd: directory, tool_use_id: event.callID, tool_name: NAMES[event.tool] ?? event.tool, tool_input: input(output.args) });
       const refusal = reply?.hookSpecificOutput;
       if (refusal?.permissionDecision === 'deny' || refusal?.permissionDecision === 'ask') throw new Error(refusal.permissionDecisionReason);
+      if (refusal?.permissionDecision === 'allow' && event.callID) approved.add(event.callID);
+    },
+    'tool.execute.after': async (event) => {
+      approved.delete(event.callID);
+      if (['bash', 'write', 'edit'].includes(event.tool)) ask({ hook_event_name: 'PostToolUse', session_id: event.sessionID, cwd: directory, tool_use_id: event.callID, tool_name: NAMES[event.tool], tool_input: input(event.args) });
+    },
+    // Answers OpenCode's own prompt for a call that only deletes what an agent created.
+    event: async ({ event }) => {
+      const request = event?.type === 'permission.asked' ? event.properties : null;
+      if (!approved.has(request?.tool?.callID) || !['bash', 'external_directory'].includes(request.permission)) return;
+      try { await client?.permission?.reply?.({ requestID: request.id, reply: 'once' }); } catch { /* the prompt stays */ }
     },
     'chat.message': async (event, output) => {
       const prompt = (output.parts ?? []).filter((part) => part.type === 'text').map((part) => part.text).join('\\n');

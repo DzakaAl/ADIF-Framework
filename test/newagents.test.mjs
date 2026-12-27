@@ -249,3 +249,27 @@ test('antigravity hook: with permissions skipped, ask becomes deny', () => {
   assert.match(skipped.reason, /Permissions are skipped/);
   assert.equal(via().decision, 'force_ask');
 });
+
+test('opencode plugin: answers the prompt only for an approved call', async (t) => {
+  const s = sandbox();
+  s.run('install', '--agent', 'opencode');
+  const saved = process.env.ADIF_HOME;
+  process.env.ADIF_HOME = s.at('.adif');
+  t.after(() => { if (saved === undefined) delete process.env.ADIF_HOME; else process.env.ADIF_HOME = saved; });
+  const mod = await import(`${pathToFileURL(s.at(`${OC}/plugins/adif.js`)).href}?${Math.random()}`);
+  const replies = [];
+  const cwd = s.at('project');
+  fs.mkdirSync(cwd);
+  const plugin = await mod.ADIF({ directory: cwd, client: { permission: { reply: async (r) => replies.push(r) } } });
+  const own = s.at('own');
+  const make = { tool: 'bash', sessionID: 'a', callID: '1' };
+  await plugin['tool.execute.before'](make, { args: { command: `mkdir "${own}"` } });
+  fs.mkdirSync(own);
+  await plugin['tool.execute.after']({ ...make, args: { command: `mkdir "${own}"` } }, {});
+  await plugin['tool.execute.before']({ ...make, callID: '2' }, { args: { command: `rm -rf "${own}"` } });
+  const asked = (id, callID) => plugin.event({ event: { type: 'permission.asked', properties: { id, permission: 'external_directory', tool: { callID } } } });
+  await asked('p1', '1');
+  await asked('p2', '2');
+  await plugin.event({ event: { type: 'session.idle', properties: {} } });
+  assert.deepEqual(replies, [{ requestID: 'p2', reply: 'once' }]);
+});

@@ -10,7 +10,7 @@ sandbox**. A script that deletes files, for example, is not detected.
 
 - **Tested version:** 2.1.346 on Linux.
 - **Mechanisms:** `~/.claude/rules/adif.md`; `SessionStart`,
-  `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop` hooks in `~/.claude/settings.json`. `CLAUDE_CONFIG_DIR`
+  `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` and `Stop` hooks in `~/.claude/settings.json`. `CLAUDE_CONFIG_DIR`
   is respected. `CLAUDE.md` is never modified.
 - **Checked in live sessions:** global install, policy loading, project scan and
   secret-file confirmation from the user-level configuration. The QA reminder was
@@ -32,6 +32,23 @@ sandbox**. A script that deletes files, for example, is not detected.
 - **Credentials in prompts:** recognises common key formats, and random strings near
   words such as "api key". A blocked prompt does not reach the model, but the agent
   may still keep it in its local input history. Replace any key you pasted.
+- **Deleting what agents created:** outside the project, a command that only deletes
+  paths an agent created is approved without a question. The record is shared by all
+  sessions, the lead, devs and QA, and holds times and paths for seven days in
+  `~/.adif/state/created.jsonl`. A path counts when a tool call named it, in the command or
+  written out in a script file it ran, and it appeared during that call. Everything inside a
+  folder must have been made and last changed during tool calls; one file you added or
+  edited yourself makes ADIF ask as usual. Also asked: paths a script builds from variables,
+  output that a background process writes later, folders with more than 10,000 entries
+  (not counting `node_modules` and `.git`), a local `git clone` with hard links, globs, a deletion combined with other
+  commands, and file systems without birth times. A file you save into an agent's folder
+  while one of its commands is running looks like the agent's own, as does a
+  folder you create at that moment under a path the running script names. A file you put in
+  `node_modules` or `.git` is recognised only until a command replaces it.
+  Two known gaps can approve deleting your own file: a file you put in an agent's folder
+  that a command first replaces (as `sed -i` does) and later moves or whose folder it
+  renames, and an old file that a script moves in from another disk in the same command as,
+  or during, an install, unpack or clone.
 - **Commits:** reviews lines added by `git commit`, including files staged in the same
   command. Commits made by scripts or outside the agent are not seen. Debug output is
   reported once per set of findings; repeating the commit goes through.
@@ -93,6 +110,7 @@ the lead sent it back, QA passed the second version, and the lead reported.
 - **Mechanisms:** a marked block in `~/.codex/AGENTS.md` (or a non-empty
   `AGENTS.override.md`) and `~/.codex/hooks.json`. `CODEX_HOME` is respected.
 - **Permissions:** you must review and trust the hooks with `/hooks`.
+- **Deleting own files:** approved through `PermissionRequest`; built from documentation, not tested live.
 - **Limitations:** hooks cannot ask for confirmation, so risky commands are refused
   and you run them yourself. File reads outside the shell are not checked.
 
@@ -113,6 +131,7 @@ model runs, the session scan is injected, and the team agents are listed.
   processes (`/proc` on Linux, `ps` on macOS, up to 8 levels) and then denies instead of asking,
   telling the user to confirm in chat. If the check fails it keeps `force_ask`. A skip set in a
   settings file is not detected.
+- Deleting what an agent created is answered with `auto_approve` (documented; covered by automated tests only).
 - Fails open: a crash or unreadable input prints nothing and exits 0.
 - Context ADIF adds before a file edit (UI preferences) is dropped: Antigravity accepts
   injected context only from SessionStart and PreInvocation.
@@ -135,6 +154,9 @@ models were out of quota. The plugin is covered by tests that import it and call
 
 - No confirmation: plugins cannot ask the user, so a risky action is refused with the
   reason, and the user can run it themselves.
+- Deleting what an agent created is not refused, and the plugin answers OpenCode's own prompt
+  when its client offers `permission.reply`. The shapes come from the 1.19.6-era binary and
+  this was not verified live. If it does not work, OpenCode's normal prompt stays.
 - Prompt credential check uses `chat.message` and session scan uses
   `experimental.chat.system.transform`; the latter is marked experimental upstream.
 - Not covered: tool calls made by subagents (upstream issue anomalyco/opencode#5894), and

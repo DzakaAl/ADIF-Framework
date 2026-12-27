@@ -6,7 +6,7 @@ import { LEGACY_AGENTS, codexAgents, teamPolicy } from '../team.mjs';
 const BEGIN = '<!-- ADIF:BEGIN -->';
 const END = '<!-- ADIF:END -->';
 const BLOCK = new RegExp(`\\n?${BEGIN}[\\s\\S]*?${END}\\n?`);
-const MATCHERS = { SessionStart: '', UserPromptSubmit: '', PreToolUse: 'Bash', PostToolUse: 'Bash|apply_patch', Stop: '' };
+const MATCHERS = { SessionStart: '', UserPromptSubmit: '', PreToolUse: 'Bash', PermissionRequest: 'Bash', PostToolUse: 'Bash|apply_patch', Stop: '' };
 
 const teamFiles = (dir, ctx) => [
   ...codexAgents().flatMap(({ name, text }) => managedFile(path.join(dir, 'agents', name), ctx?.team ? text : null)),

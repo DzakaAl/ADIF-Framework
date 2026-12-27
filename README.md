@@ -45,7 +45,7 @@ Then start a new Claude Code session. To see what would change first, run
 | Situation | Response |
 |---|---|
 | Your message contains an API key or password | Not sent to the model |
-| Destructive command, such as a broad `rm -rf` or a force push | Asks you, except for agent working copies such as `~/.cache/shop-qa-1` |
+| Destructive command, such as a broad `rm -rf` or a force push | Asks you, except for agent working copies such as `~/.cache/shop-qa-1` and anything an agent created itself |
 | Production deploy, database reset or mainnet transaction | Asks you |
 | Reading a secrets file such as `.env` | Asks you, unless values stay hidden (`grep KEY .env \| sed 's/=.*/=…/'`) |
 | Commit containing credentials | Asks you |

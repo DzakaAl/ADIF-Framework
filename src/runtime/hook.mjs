@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { reviewCommit } from './commit.mjs';
+import { deletesOnlyCreated, noteEnd, noteStart, pruneCreated } from './created.mjs';
 import { fromAntigravity, toAntigravity } from './antigravity.mjs';
 import { assess, commandOf, commandsIn } from './guard.mjs';
 import { describeNote, loadNote, saveNote } from './notes.mjs';
@@ -131,9 +132,13 @@ const describeContext = (cwd, kind) => {
   return [describeProject(detectProject(cwd)), general && `User's working preferences:\n${general}`, uiPreferences(kind, cwd)];
 };
 
+// Keeping the record must never stop the checks that follow it.
+const attempt = (task) => { try { return task(); } catch { return undefined; } };
+
 const handlers = {
   SessionStart({ session_id, cwd, source }) {
     pruneState();
+    attempt(pruneCreated);
     if (session_id && source === 'compact') writeState(session_id, { ...readState(session_id), large: undefined });
     const kind = detectUi(cwd);
     const ui = uiPreferences(kind, cwd);
@@ -169,7 +174,13 @@ const handlers = {
     };
   },
 
-  async PreToolUse({ session_id, tool_name, tool_input, cwd, transcript_path }, agent) {
+  async PreToolUse(event, agent) {
+    const { session_id, tool_name, tool_input, cwd, transcript_path } = event;
+    if (tool_name === 'Bash' && attempt(() => deletesOnlyCreated(event, agent === 'claude'))) {
+      // Codex takes approvals through PermissionRequest; here it only needs no refusal.
+      return agent === 'codex' ? null : preToolUse({ permissionDecision: 'allow', permissionDecisionReason: 'ADIF: deletes only what an agent created' });
+    }
+    attempt(() => noteStart(event));
     const reason = assess(tool_name, tool_input, cwd);
     if (reason) return confirm(reason, agent);
     if (['Agent', 'Task'].includes(tool_name)) {
@@ -194,7 +205,21 @@ const handlers = {
     return notes.length ? preToolUse({ additionalContext: `ADIF package check: ${list(notes)}. Mention this to the user if it matters.` }) : null;
   },
 
-  PostToolUse({ session_id, tool_name, tool_input, cwd }) {
+  // Codex asks through this event; no answer leaves the normal prompt in place.
+  PermissionRequest(event) {
+    if (event.tool_name !== 'Bash' || !attempt(() => deletesOnlyCreated(event, false))) return null;
+    return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } };
+  },
+
+  // A failed command can still have created files.
+  PostToolUseFailure(event) {
+    attempt(() => noteEnd(event));
+    return null;
+  },
+
+  PostToolUse(event) {
+    const { session_id, tool_name, tool_input, cwd } = event;
+    attempt(() => noteEnd(event));
     if (!session_id || !tool_input) return null;
     const files = changedFiles(tool_name, tool_input);
     const code = files.some((file) => CODE.test(file));
