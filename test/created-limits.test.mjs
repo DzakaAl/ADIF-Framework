@@ -158,7 +158,8 @@ test('an old file that an unread script brings in is not approved, an unpacked a
   s.bash('mkdir ~/box ~/unpacked');
   s.call('Bash', { command: 'tar -xf a.tar -C ~/unpacked' }, () => old('unpacked', 'a'));
   s.call('Bash', { command: 'npm run organize' }, () => old('box', 'photo.jpg'));
-  assert.equal(s.decide('rm -rf ~/unpacked'), 'allow');
+  // macOS moves the birth time back along with an old date, so there ADIF still asks.
+  assert.equal(s.decide('rm -rf ~/unpacked'), process.platform === 'darwin' ? 'ask' : 'allow');
   assert.equal(s.decide('rm -rf ~/box'), 'ask');
 });
 

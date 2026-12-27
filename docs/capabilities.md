@@ -40,7 +40,8 @@ sandbox**. A script that deletes files, for example, is not detected.
   folder must have been made and last changed during tool calls; one file you added or
   edited yourself makes ADIF ask as usual. Also asked: paths a script builds from variables,
   output that a background process writes later, folders with more than 10,000 entries
-  (not counting `node_modules` and `.git`), a local `git clone` with hard links, globs, a deletion combined with other
+  (not counting `node_modules` and `.git`), a local `git clone` with hard links,
+  on macOS any file that an install, unpack or clone gives an old date, globs, a deletion combined with other
   commands, and file systems without birth times. A file you save into an agent's folder
   while one of its commands is running looks like the agent's own, as does a
   folder you create at that moment under a path the running script names. A file you put in
