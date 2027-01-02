@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import os from 'node:os';
 import { assess } from '../src/runtime/guard.mjs';
 
 const cwd = '/work/app';
@@ -58,6 +59,32 @@ const risky = [
   'cat .env | cut -d= -f 1-', 'cat .env | cut -d= -f 1,2', 'cat .env | cut -d= -f1 --complement', "cat .env | cut -d ' ' -f1", 'cat .env | cut -d : -f1',
   "cat .env | sed -e p -e 's/=.*/=x/'", 'cat .env | grep -elocal', "cat .env | sed 's/=.+/=x/'", `cat .env "2">/tmp/out | sed 's/=.*/=x/'`,
   'rm -rf ~/.cache/dev*', 'rm -rf ~/.cache/qa*', 'rm -rf ~/.cache/shop-qa*',
+  // A relative path counts from the folder the command really runs in.
+  'cd /tmp && rm -rf ../etc', 'cd /tmp/a/b && rm -rf ../../../etc', 'cd /tmp/nope-adif; rm -rf ../prof', 'cd /tmp/nope-adif || rm -rf ../x',
+  '(cd /tmp/a && ls); rm -rf ../prof', 'cd /tmp & rm -rf ../prof', 'cd /tmp/a && ls & rm -rf ../prof', 'cd /tmp | rm -rf ../prof', 'true && cd /tmp; rm -rf ../prof',
+  'f(){ cd /tmp/a; }; rm -rf ../prof', 'if false; then cd /tmp/a; fi; rm -rf ../prof', 'for i in 1 2; do cd /tmp/a; done; rm -rf ../prof', 'for i in 1 2; do rm -rf ../x; cd ..; done',
+  'case a in b) cd /tmp/a;; esac; rm -rf ../prof', 'cd /tmp/a && cd - && rm -rf ../prof', 'cd /tmp/a && cd "$X" && rm -rf ../prof', 'cd /tmp/a && cd && rm -rf docs',
+  'cd /tmp/a && eval "cd ~" && rm -rf ../prof', 'cd /tmp/a && pushd ~ && rm -rf ../prof', '! cd /tmp/a && rm -rf ../prof', 'cd /tmp/a b; rm -rf ../prof',
+  'cd /tmp/gone && (git pull); git reset --hard', 'cd /tmp/gone && (make) ; rm -rf ../prof', 'cd /tmp/gone && (ls) || rm -rf ../prof', 'cd /tmp/gone && (ls)\nrm -rf ../prof',
+  'cd /tmp/gone && (cd web && npm ci); git clean -fdx', '(test -d x) && cd /tmp; git clean -fdx', 'cd /tmp && (sleep 1) & git checkout .', 'cd /tmp && { sleep 1; } & git checkout .',
+  'cd /tmp/gone && (\n  git pull\n)\ngit reset --hard', 'cd /tmp/gone && (\n  make\n)\nrm -rf ../prof', 'cd /tmp/gone && (ls;); git reset --hard', 'cd /tmp/gone && (ls &); git reset --hard',
+  'cd /tmp/gone && ((ls);); git reset --hard', 'cd /tmp/gone && (\n make\n) || rm -rf ../prof', '(\n test -d x\n) && cd /tmp; git clean -fdx', 'cd /tmp && (\n sleep 1\n) & git checkout .',
+  'bash -c "cd /tmp/gone && (\nls\n); git reset --hard"', 'cd /tmp/gone && (\n(\nls\n)\n)\nrm -rf ../prof', 'cd /tmp/gone && (f() { ls; }; f;); rm -rf ../prof', 'cd /tmp; function f { cd ~; }; f; rm -rf ../prof',
+  'GIT_DIR=/work/app/.git; git -C /tmp/x reset --hard', 'export GIT_DIR=/work/app/.git; git -C /tmp/x reset --hard', 'cat /tmp/{x,../home/u/k}.pem',
+  '(for i in 1; do case a in a) ls;; esac; cd /tmp/a; done) && rm -rf ../prof', 'if true; then case a in a) cd /tmp/a;; esac; fi; rm -rf ../prof',
+  'pushd ~/other && cd src && rm -rf ../dist', 'cd "$REPO" && cd web && rm -rf ../dist', 'cd - && cd web && rm -rf ../dist',
+  'true || cd /tmp/gone && git reset --hard', 'test -d node_modules || cd /tmp/a && rm -rf ../prof', '(true) || cd /tmp/a && git reset --hard', 'cd ~/x || cd /tmp/a && git clean -fdx',
+  'cd /work/app && cd /tmp/gone; git reset --hard', 'cd /tmp && cd /work/app && cd /tmp/gone; git reset --hard',
+  '((test -d x)) && cd /tmp; rm -rf ../prof', 'cd /tmp/gone && ((ls)); rm -rf ../prof', '(cd /tmp/gone && (ls); rm -rf ../prof)', 'cd /tmp/gone && (ls) 2>/dev/null; rm -rf ../prof',
+  'cp ~/.aws/credentials /tmp/q/', 'cp ~/.kube/config /tmp/q/', 'cp ~/.docker/config.json /tmp/q/', 'cp ~/.ssh/server.pem /tmp/q/', 'cp .env /tmp/q/x.pem', 'cp .env ~/.netrc /tmp/q/', 'cp -at /work/app/public .env /tmp/q/',
+  'cd .. && rm -rf ../work/app', 'cd .. && rm -rf app', 'GIT_DIR=/work/app/.git git -C /tmp/x reset --hard', 'rm -rf ~/.cache/maya',
+  'rm -rf ~/docs 2>/dev/null', 'rm -rf /dev', 'cd ~ && rm -rf docs', 'cd / && rm -rf etc', 'cd /tmp/a && rm -rf ~/docs', 'cd /tmp/a && rm -rf .git', 'rm -rf /tmp/a; cd /tmp; rm -rf ../prof',
+  'd=/tmp/a; [ -d x ] && d=~; cd $d && rm -rf ../prof', 'cd /tmp && echo "$(rm -rf ../prof)"', 'cd /tmp && bash -c "cd ~; rm -rf docs"',
+  'rm -rf ~/.cache/pip', 'rm -rf ~/.cache/huggingface/hub', 'rm -rf ~/.cache/app', 'rm -rf ~/.cache/application', 'rm -rf ~/.cache/app-x/../pip', 'rm -rf ~/.cache/mayan',
+  'rm -rf ~/.adif', 'rm -rf ~/.adif/plans', 'rm -rf ~/.adif/qa-x/../plans', 'rm -rf ~/.cache/app-x/{a,../../docs}',
+  'cd ~/other && git checkout .', 'cd /tmp/a; git reset --hard', 'cd /tmp/a && git -C ~/other reset --hard', 'cd /tmp/a && git --work-tree=/work/app checkout .', 'git -C $X clean -fd', 'cd /tmp/a && git push --force',
+  'cp .env /tmp/a/env.txt', 'cp .env.production .env', 'cp .env public/', 'cp .env ~/other/.env', 'cp -t /tmp/a/ .env x/', 'cat server.pem /tmp/a/k.pem', 'cat ~/.ssh/key.pem', 'cat /tmp/a/.env',
+  'grep -E "DB_(HOST|PASSWORD)" .env', 'grep -E "(HOST|MAIL)_PASS" .env', 'grep -E "DB_(HOST|.*)" .env', 'grep DATABASE_URL .env', 'node --env-file=.env -e 1; cat .env',
 ];
 for (const command of risky) test(`asks: ${JSON.stringify(command)}`, () => assert.ok(bash(command)));
 
@@ -78,6 +105,14 @@ const safe = [
   'for d in app base; do rm -rf $d/node_modules; done', 'for d in /tmp/a /tmp/b; do rm -rf "$d"; done',
   "grep -n 'APP\\|KEY' .env | sed 's/=.*/=…/' | head", "cat .env.local 2>/dev/null | sed 's/=.*/=<>/'", 'cat .env | cut -d= -f1', 'grep KEY .env | wc -l', "sed -n 1,30p .env | sed -E 's/=.*/=x/'",
   "for f in .env .env.local; do [ -f $f ] && sed -E 's/=.*/=x/' $f; done", 'git ls-files | grep -iE "key|\\.pem"', 'rsync -a --exclude .env --exclude .git a/ b/',
+  'cd "$REPO" && cd web && rm -rf dist', 'cd "$X"; cd /tmp/a && rm -rf ../b', 'cd /tmp && (\n ls\n)\nrm -rf ../tmp/b', '(\n cd /tmp\n rm -rf ../tmp/b\n)', 'cd / && rm -rf /work/app/dist', 'cp /tmp/a/{k,c}.pem /tmp/b/', 'cd /tmp && (ls); rm -rf ../tmp/b', 'cd /tmp && (ls) && rm -rf a', '(cat .env) | cut -d= -f1', 'cp -p .env .env.local /tmp/a/',
+  'rm -rf dist 2>/dev/null', 'rm -rf /tmp/a 2> /dev/null; ls', 'cd /tmp/a && rm -rf ../prof', 'mkdir -p /tmp/a && cd /tmp/a && rm -rf ../prof', 'S=/tmp/s/x; cd $S/web && rm -rf ../prof && mkdir ../prof', '(cd /tmp/a && rm -rf ../prof)', 'cd /tmp; rm -rf a',
+  'cd /tmp/a 2>/dev/null && rm -rf ../b', 'cd apps/web && rm -rf ../../dist', 'cd ~/other && rm -rf node_modules', 'cd /tmp/a && bash -c "rm -rf ../b"', 'for i in 1 2; do (cd /tmp/w$i && rm -rf ../b); done',
+  'rm -rf ~/.cache/app-t3-clone', 'rm -rf ~/.cache/x-tiara/site', 'rm -rf ~/.cache/js123qa', 'rm -rf ~/.cache/x-qa4a3/repo/target', 'rm -rf ~/.cache/x-bima/{node_modules,web/.next}', 'cd ~/.cache/app-x && rm -rf ../app-y',
+  'rm -rf ~/.adif/qa2-js123', 'rm -rf ~/.adif/tmp-app-build',
+  'cd /tmp/a && git checkout -q -- . && git pull -q', 'git -C /tmp/a reset --hard', 'C=~/.cache/app-clean; cd $C && git reset --hard x',
+  'node --env-file=.env.local x.mjs', 'npx tsx --env-file=/work/app/.env.local x.mts', 'cp .env /tmp/a/.env', 'cp .env ~/.cache/app-x/', 'cd /tmp/a && cp k.pem c.pem ../b/', 'cat /tmp/a/k.pem',
+  'grep -nE "^#? ?DB_(CONNECTION|HOST|PORT|DATABASE|USERNAME)=" .env', 'grep -n "APP_URL\\|APP_ENV\\|DB_DATABASE" .env',
 ];
 for (const command of safe) test(`allows: ${JSON.stringify(command)}`, () => assert.equal(bash(command), null));
 
@@ -108,4 +143,10 @@ test('long loops stay fast', () => {
   bash(`for a in ${values}; do echo ${'$a$a'.repeat(25000)}; done`);
   bash(`a=xxxxxxxx; ${'a=$a$a; '.repeat(200)}`);
   assert.ok(performance.now() - started < 3000);
+});
+
+test('a session in / or the home folder still protects what matters', () => {
+  for (const command of ['rm -rf /', 'rm -rf /*', 'rm -rf /etc', 'rm -rf *', 'rm -rf etc']) assert.ok(assess('Bash', { command }, '/'), command);
+  assert.ok(assess('Bash', { command: 'rm -rf ~/docs' }, os.homedir()));
+  assert.equal(assess('Bash', { command: 'rm -rf /tmp/a' }, '/'), null);
 });

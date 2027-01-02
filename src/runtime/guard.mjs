@@ -1,5 +1,6 @@
 // Recognises destructive commands and secret-file access. This is pattern
 // matching on tool input: a safety net for mistakes, not a security sandbox.
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -40,13 +41,25 @@ export function parse(text) {
   const commands = [];
   const nested = [];
   const pending = [];
-  let current = { words: [], piped: false, redirected: false, reads: false, input: '' };
+  // Subshells a command runs in, and the operator that follows it.
+  const scopes = [];
+  let scopeCount = 0;
+  const start = (piped) => ({ words: [], piped, redirected: false, reads: false, input: '', scopes: [...scopes], after: '', then: [] });
+  let current = start(false);
   let word = null;
+  let closed = false;
   const endWord = () => { if (word !== null) current.words.push(word); word = null; };
-  const endCommand = (piped = false) => {
+  const endCommand = (after = '') => {
     endWord();
+    current.after = after;
     if (current.words.length) commands.push(current);
-    current = { words: [], piped, redirected: false, reads: false, input: '' };
+    // `(a); b`: the operator after a subshell belongs to the subshell as a whole.
+    // Its last command may have ended earlier, as in `(a;)` or on a line of its own.
+    else if (closed || after === ')') commands.at(-1)?.then.push(after);
+    closed = after === ')';
+    if (after === '(') scopes.push(++scopeCount);
+    if (after === ')') scopes.pop();
+    current = start(after === '|');
   };
   // `NAME=$(...)` captures output instead of showing it.
   const substitute = (i) => {
@@ -117,9 +130,12 @@ export function parse(text) {
     } else if (c === '&' && (text[i - 1] === '>' || text[i + 1] === '>')) {
       endWord();
     } else if (c === '|') {
-      if (text[i + 1] === '|') { i++; endCommand(); } else endCommand(true);
+      if (text[i + 1] === '|') { i++; endCommand('||'); } else endCommand('|');
+    } else if (c === '&' && text[i + 1] === '&') {
+      i++;
+      endCommand('&&');
     } else if (';&()'.includes(c)) {
-      endCommand();
+      endCommand(c);
     } else {
       word = (word ?? '') + c;
     }
@@ -144,24 +160,55 @@ export function stripWrappers(words) {
 const hasFlag = (args, short, long) =>
   args.some((a) => (long && a === long) || (short && /^-[a-zA-Z]+$/.test(a) && a.includes(short)));
 
-// Working copies that agents make for themselves, such as ~/.cache/shop-qa-a1.
-function isAgentScratch(resolved) {
+const expandHome = (word) => word.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, () => os.homedir());
+const isInside = (file, dir) => file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+const realPath = (file) => { try { return fs.realpathSync(file); } catch { return null; } };
+
+const SCRATCH = /(^|[-_.\d])(qa|dev|lead|tmp)(\d\w*)?([-_.]|$)/;
+const MEMBER = /(^|[-_.])(raka|bima|sinta|dimas|laras|tiara|galih|nadia|wira|maya)(\d\w*)?([-_.]|$)/;
+
+// Working copies that agents make for themselves, such as ~/.cache/shop-qa-a1, or
+// ~/.cache/shop-build when the project is called shop.
+function isAgentScratch(resolved, root) {
   const [top, name] = path.relative(os.homedir(), resolved).split(path.sep);
-  return top === '.cache' && /^[\w.-]+$/.test(name ?? '') && /(^|[-_.])(qa|dev|lead|tmp)\d*([-_.]|$)/.test(name);
+  if (!/^[\w.-]+$/.test(name ?? '')) return false;
+  if (top === '.adif') return /^(qa|tmp)\d*-/.test(name);
+  if (top !== '.cache') return false;
+  const projects = path.relative(os.homedir(), root).split(path.sep).filter((part) => part.length > 2);
+  return SCRATCH.test(name) || (MEMBER.test(name) && /[-_.\d]/.test(name)) || projects.some((project) => name.toLowerCase().startsWith(`${project.toLowerCase()}-`));
 }
 
-function isBroadDelete(target, cwd) {
+// macOS: /tmp is a link to /private/tmp.
+const TEMP = [...new Set([os.tmpdir(), '/tmp', '/var/tmp'].flatMap((dir) => [dir, realPath(dir) ?? dir]))];
+const isTemp = (file) => TEMP.some((dir) => isInside(file, dir));
+
+/** A folder whose contents are an agent's own copies. */
+const isDisposable = (file, root) => isTemp(file) || isAgentScratch(file, root);
+
+// `a/{b,c}` as the shell would expand it; anything more complex stays as it is.
+function expandBraces(word) {
+  const match = /^([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)$/.exec(word);
+  return match ? match[2].split(',').map((part) => match[1] + part + match[3]) : [word];
+}
+
+// `cwd` is where the command runs, `root` the folder of the session.
+function isBroadDelete(target, cwd, root) {
   if (target.startsWith('\0')) return false;
-  const inHome = /^(~|\$HOME|\$\{HOME\})(?=\/|$)/.exec(target);
+  const inHome = /^(~|\$HOME|\$\{HOME\})(?=\/|$)/.test(target);
   if (!inHome && /^(~|\$)/.test(target)) return true;
-  const full = inHome ? os.homedir() + target.slice(inHome[0].length) : target;
+  const full = expandHome(target);
   const resolved = path.resolve(cwd, full.replace(/\/?\*+$/, '') || (full.startsWith('/') ? '/' : '.'));
   if (path.basename(resolved) === '.git') return true;
-  if (!/[$\0{]/.test(full) && isAgentScratch(path.resolve(cwd, full))) return false;
+  if (!/[$\0{]/.test(full) && isAgentScratch(path.resolve(cwd, full), root)) return false;
   if (inHome) return true;
-  const tmp = [os.tmpdir(), '/tmp', '/var/tmp'];
-  if (tmp.some((dir) => resolved.startsWith(dir + path.sep))) return false;
-  return !resolved.startsWith(path.resolve(cwd) + path.sep);
+  if (isTemp(resolved)) return false;
+  const project = path.resolve(root);
+  const home = os.homedir();
+  if (resolved === project || isInside(project, resolved)) return true;
+  if (project !== path.parse(project).root && isInside(resolved, project)) return false;
+  // After `cd ~` or `cd /` every relative path is the user's own.
+  if (cwd === path.parse(cwd).root || (cwd !== root && (cwd === home || isInside(home, cwd)))) return true;
+  return !isInside(resolved, path.resolve(cwd));
 }
 
 const PRODUCTION = /^--(prod|production)$/;
@@ -190,21 +237,28 @@ function assessProduction(name, args) {
   return null;
 }
 
-function assessGit(args) {
+function assessGit(args, cwd, root) {
   let i = 0;
-  while (args[i]?.startsWith('-')) i += ['-C', '-c', '--git-dir', '--work-tree'].includes(args[i]) ? 2 : 1;
+  let dir = cwd;
+  while (args[i]?.startsWith('-')) {
+    if (args[i] === '-C') dir = dir && !/[$\0*?[{]/.test(expandHome(args[i + 1] ?? '$')) ? path.resolve(dir, expandHome(args[i + 1])) : null;
+    else if (/^--(git-dir|work-tree)/.test(args[i])) dir = null;
+    i += ['-C', '-c', '--git-dir', '--work-tree'].includes(args[i]) ? 2 : 1;
+  }
   const [sub, ...rest] = args.slice(i);
   if (sub === 'push') {
     if (hasFlag(rest, 'f') || rest.some((a) => a.startsWith('--force') || a === '--mirror' || /^\+\S/.test(a)))
       return 'force push rewrites remote history';
     if (hasFlag(rest, 'd', '--delete')) return 'this deletes a remote branch or tag';
   }
+  if (sub === 'add' && rest.some(isSecretPath)) return 'this stages a file that usually contains secrets';
+  // Uncommitted work in an agent's own copy is not the user's.
+  if (dir && isDisposable(realPath(dir) ?? dir, root)) return null;
   if (sub === 'reset' && rest.includes('--hard')) return 'git reset --hard discards uncommitted work';
   if (sub === 'clean' && hasFlag(rest, 'f', '--force') && !hasFlag(rest, 'n', '--dry-run'))
     return 'git clean permanently deletes untracked files';
   if ((sub === 'checkout' || sub === 'restore') && rest.includes('.') && !rest.includes('--staged'))
     return `git ${sub} . discards uncommitted work`;
-  if (sub === 'add' && rest.some(isSecretPath)) return 'this stages a file that usually contains secrets';
   return null;
 }
 
@@ -216,10 +270,12 @@ function hidesValues(name, args) {
   if (name === 'grep' && args.some((a) => /^-[a-zA-Z]*[qcl]/.test(a) || a === '--quiet' || a === '--count')) return true;
   if (name === 'grep' && args.some((a) => /^-[a-zA-Z]*o/.test(a)) && args.some((a) => /^\^\[A-Z[^=.]*=?$/.test(a))) return true;
   if (name === 'grep' && !args.some((a) => /^-[a-zA-Z]*[vefAB]|^--(invert|regexp|file|after|before|context)|^-\d|^-[a-zA-Z]*C/.test(a))) {
-    const pattern = args.find((a) => !a.startsWith('-')) ?? '';
+    // `DB_(HOST|PORT)` names DB_HOST and DB_PORT.
+    const pattern = (args.find((a) => !a.startsWith('-')) ?? '').replace(/([A-Z0-9_]*)\(([A-Z0-9_|]+)\)([A-Z0-9_]*)/g,
+      (all, before, names, after) => names.split('|').map((n) => before + n + after).join('|'));
     const names = pattern.match(/[A-Z][A-Z0-9_]{3,}/g) ?? [];
     const covered = pattern.split('|').every((part) => /[A-Z][A-Z0-9_]{3,}/.test(part));
-    return names.length > 0 && covered && names.every((n) => !n.endsWith('_') && !SENSITIVE.test(n));
+    return names.length > 0 && covered && names.every((n) => !n.endsWith('_') && (n === 'DB_DATABASE' || !SENSITIVE.test(n)));
   }
   if (name === 'cut') return args.some((a) => /^-d=?$/.test(a)) && (args.includes('-f1') || args.join(' ').includes('-f 1'));
   if (name === 'sed' && args.some((a) => /^-i|^--in-place/.test(a))) return true;
@@ -260,7 +316,16 @@ function patternIndex(name, args, reads) {
   return args.findIndex((a) => !a.startsWith('-'));
 }
 
-function assessCommand({ words, piped, redirected, reads, input }, cwd, hidden, next) {
+// Copies of a .env in an agent's own folder, under a name that this guard still protects.
+function isScratchCopy(name, args, cwd, root) {
+  const paths = args.filter((a) => !/^-[afnpv]+$/.test(a));
+  const target = expandHome(paths.at(-1) ?? '');
+  if (name !== 'cp' || paths.length < 2 || paths.some((a) => a.startsWith('-')) || /[$\0*?[{]/.test(target)) return false;
+  const isEnv = (file) => /^\.env[\w.-]*$/.test(path.posix.basename(file)) && isSecretPath(file);
+  return paths.slice(0, -1).every((a) => isEnv(a) && !a.endsWith('/')) && (target.endsWith('/') || isEnv(target)) && isDisposable(path.resolve(cwd, target), root);
+}
+
+function assessCommand({ words, piped, redirected, reads, input }, cwd, root, hidden, next) {
   const [program, ...args] = stripWrappers(words);
   if (!program) return null;
   const name = path.posix.basename(program);
@@ -268,15 +333,16 @@ function assessCommand({ words, piped, redirected, reads, input }, cwd, hidden, 
   if (SHELLS.has(name)) {
     const at = args.findIndex((a) => /^-[a-z]*c$/.test(a));
     const script = at >= 0 ? args[at + 1] : input;
-    if (script) return assessShell(script, cwd);
+    if (script) return assessShell(script, [cwd], root);
     if (piped && !args.some((a) => !a.startsWith('-'))) return 'this pipes generated or downloaded content into a shell';
     return null;
   }
   if (name === 'rm' && (hasFlag(args, 'r', '--recursive') || hasFlag(args, 'R'))) {
-    if (args.some((a) => !a.startsWith('-') && isBroadDelete(a, cwd)))
+    // `2>/dev/null` leaves its file name among the arguments.
+    if (args.some((a) => !a.startsWith('-') && a !== '/dev/null' && expandBraces(a).some((target) => isBroadDelete(target, cwd, root))))
       return 'recursive delete reaches outside the project or removes all of it';
   }
-  if (name === 'git') return assessGit(args);
+  if (name === 'git') return assessGit(args, words.some((a) => /^GIT_(DIR|WORK_TREE)=/.test(a)) ? null : cwd, root);
   if (/^mkfs(\.|$)/.test(name) || (name === 'dd' && args.some((a) => /^of=\/dev\/(?!null|stdout)/.test(a))))
     return 'this overwrites a disk device';
   if (name === 'chmod' && hasFlag(args, 'R', '--recursive') && args.some((a) => /^0?777$/.test(a)))
@@ -292,10 +358,12 @@ function assessCommand({ words, piped, redirected, reads, input }, cwd, hidden, 
   const production = assessProduction(name, args);
   if (production) return production;
 
-  if (hidden || NAME_ONLY.has(name) || hidesValues(name, args) || isMasked(name, args, redirected, next)) return null;
+  if (hidden || NAME_ONLY.has(name) || hidesValues(name, args) || isMasked(name, args, redirected, next) || isScratchCopy(name, args, cwd, root)) return null;
   const pattern = patternIndex(name, args, reads);
   const sources = name === 'cp' || name === 'mv' ? args.slice(0, -1) : args;
-  if (sources.some((a, i) => i !== pattern && isSecretPath(a) && !/^--?(env-file|exclude)$/.test(sources[i - 1] ?? '')))
+  // Keys in a temporary folder are throwaway ones, made for a test.
+  const isThrowaway = (word) => expandBraces(word).every((a) => a.endsWith('.pem') && !/[$\0{]/.test(a) && isTemp(path.resolve(cwd, expandHome(a))));
+  if (sources.some((a, i) => i !== pattern && isSecretPath(a) && !isThrowaway(a) && !/^--env-file(-if-exists)?=/.test(a) && !/^--?(env-file|exclude)$/.test(sources[i - 1] ?? '')))
     return 'this reads a file that usually contains secrets';
   return null;
 }
@@ -333,9 +401,112 @@ function isChanged(name, commands) {
   return commands.some(({ words }) => words.some((word, i) => !(words[i - 1] === 'for') && change.test(word)));
 }
 
-function assessShell(text, cwd, depth = 0, hidden = false, inherited = new Map()) {
+const OPENS = /^(if|for|while|until|select|\{)$/;
+const CLOSES = /^(fi|done|\})$/;
+const MOVES = new Set(['cd', 'pushd', 'popd', 'eval']);
+const MAX_FOLDERS = 8;
+
+// Follows `cd` through a command line: for each command, every folder it may run in.
+// When a `cd` might fail or not run, the folder before it stays possible too.
+function followFolders(commands, initial, root) {
+  const programOf = (words) => stripWrappers(words);
+  const moves = commands.map(({ words }) => MOVES.has(programOf(words)[0]));
+  if (!moves.includes(true)) return { at: () => initial, move() {}, all: () => initial };
+
+  // Inside functions, loops and conditions the order of execution is unknown.
+  const open = new Map();
+  let traceable = true;
+  for (const [i, { words, scopes }] of commands.entries()) {
+    const scope = scopes.join();
+    for (const word of words) {
+      if (OPENS.test(word)) open.set(scope, (open.get(scope) ?? 0) + 1);
+      else if (!/^([!]|then|do|else|elif)$/.test(word)) break;
+    }
+    const first = words.find((word) => !OPENS.test(word) && !/^([!]|then|do|else|elif)$/.test(word));
+    if (['case', 'function'].includes(first) || (moves[i] && (open.get(scope) ?? 0) > 0)) traceable = false;
+    if (CLOSES.test(words[0])) open.set(scope, (open.get(scope) ?? 0) - 1);
+  }
+  const fallback = [...new Set([...initial, root])];
+  if (!traceable) return { at: () => fallback, move() {}, all: () => fallback };
+
+  const union = (...lists) => [...new Set(lists.flat())];
+  const everywhere = new Set(initial);
+  const newChain = (dirs) => ({ before: dirs, seen: dirs, or: false, first: true, moved: false, sure: true });
+  const frames = [{ scopes: '', dirs: initial, chain: newChain(initial) }];
+  let removed = false;
+  let lost = false; // after a move to an unknown folder
+
+  const at = ({ scopes }) => {
+    while (frames.length > 1 && !`${scopes.join()},`.startsWith(`${frames.at(-1).scopes},`)) frames.pop();
+    const scope = scopes.join();
+    if (frames.at(-1).scopes !== scope) frames.push({ scopes: scope, dirs: frames.at(-1).dirs, chain: newChain(frames.at(-1).dirs) });
+    return frames.at(-1).dirs;
+  };
+
+  // What an operator means for the folder of the commands after it.
+  const finish = (frame, after) => {
+    const { chain } = frame;
+    chain.first = false;
+    // After `||` a command may have been skipped, so every folder of the chain stays possible.
+    if (after === '||') {
+      chain.or = true;
+      frame.dirs = union(chain.seen, frame.dirs);
+    }
+    if (!['&&', '||', '|'].includes(after)) {
+      if (after === '&') frame.dirs = chain.before;
+      else if (chain.moved && !chain.sure) frame.dirs = union(chain.seen, frame.dirs);
+      frame.chain = newChain(frame.dirs);
+    }
+  };
+
+  const move = ({ words, scopes, piped, after, then }, versions) => {
+    const frame = frames.at(-1);
+    const { chain } = frame;
+    const [name] = programOf(versions[0]);
+    if (MOVES.has(name) && !piped && after !== '|') {
+      const found = [];
+      for (const words of versions) {
+        const [, ...args] = programOf(words);
+        const [target = '~', ...rest] = args.filter((a, i) => !(i === 0 && /^(-[LP]|--)$/.test(a)));
+        const full = expandHome(target);
+        // `2>/dev/null` leaves these words behind.
+        const plain = name === 'cd' && words[0] !== '!' && target && !/^[-~$]|[$\0*?[{\n]/.test(full) && rest.every((a) => /^([12]|\/dev\/null)$/.test(a));
+        if (!plain) { found.push(...fallback); chain.sure = false; lost = true; continue; }
+        if (lost && !path.isAbsolute(full)) found.push(...fallback);
+        for (const dir of frame.dirs) {
+          const next = path.resolve(dir, full);
+          const real = realPath(next);
+          if (!real || removed) chain.sure = false;
+          found.push(real ?? next);
+        }
+      }
+      if (!chain.first) chain.sure = false;
+      chain.moved = true;
+      const unique = union(found, chain.or ? chain.seen : []);
+      frame.dirs = unique.length > MAX_FOLDERS ? union(fallback, unique) : unique;
+      chain.seen = union(chain.seen, frame.dirs);
+    }
+    if (['rm', 'mv', 'rmdir'].includes(name)) removed = true;
+    finish(frame, after);
+    // `cd x && { a; } &` runs as a whole in the background, including the `cd`.
+    if (CLOSES.test(words[0]) && after === '&') frame.dirs = union(fallback, frame.dirs);
+    for (const dir of frame.dirs) everywhere.add(dir);
+    let level = scopes.length + ({ '(': 1, ')': -1 }[after] ?? 0);
+    for (const operator of then) {
+      if (operator === ')') level--;
+      else if (level >= 0) {
+        at({ scopes: scopes.slice(0, level) });
+        finish(frames.at(-1), operator);
+      }
+    }
+  };
+  return { at, move, all: () => [...everywhere] };
+}
+
+function assessShell(text, dirs, root, depth = 0, hidden = false, inherited = new Map()) {
   if (depth > 5) return null;
   const { commands, nested } = parse(text);
+  const folders = followFolders(commands, dirs, root);
   const variables = new Map(inherited);
   // Every value a variable had, plus "unknown", for $(...) bodies: their position is not tracked.
   const everything = new Map(inherited);
@@ -349,6 +520,8 @@ function assessShell(text, cwd, depth = 0, hidden = false, inherited = new Map()
 
   for (const [index, command] of commands.entries()) {
     const versions = expand(command.words, variables);
+    const here = folders.at(command);
+    folders.move(command, versions);
     const start = command.words.findIndex((word) => !/^([{!]|then|do|else)$/.test(word));
     const [keyword, name] = command.words.slice(Math.max(start, 0));
 
@@ -376,15 +549,19 @@ function assessShell(text, cwd, depth = 0, hidden = false, inherited = new Map()
       for (const [key, all] of values) assign(key, all);
       continue;
     }
+    // Set earlier on the line, these still decide which repository git changes.
+    const gitFolder = ['GIT_DIR', 'GIT_WORK_TREE'].filter((name) => variables.has(name)).map((name) => `${name}=`);
     for (const words of versions) {
-      const reason = assessCommand({ ...command, words }, cwd, hidden, commands[index + 1]);
-      if (reason) return reason;
+      for (const dir of here) {
+        const reason = assessCommand({ ...command, words: [...gitFolder, ...words] }, dir, root, hidden, commands[index + 1]);
+        if (reason) return reason;
+      }
     }
     const [program, ...args] = stripWrappers(command.words);
     if (program === 'read') for (const arg of args) if (variables.has(arg)) assign(arg, [`$${arg}`]);
   }
   for (const { body, captured } of nested) {
-    const reason = assessShell(body, cwd, depth + 1, hidden || captured, everything);
+    const reason = assessShell(body, folders.all(), root, depth + 1, hidden || captured, everything);
     if (reason) return reason;
   }
   return null;
@@ -414,7 +591,7 @@ export function commandOf(toolName, input) {
 export function assess(toolName, toolInput, cwd) {
   if (typeof toolName !== 'string' || !toolInput || typeof toolInput !== 'object') return null;
   const command = commandOf(toolName, toolInput);
-  if (command) return assessShell(command, cwd);
+  if (command) return assessShell(command, [cwd], cwd);
   if (toolName === 'Bash' || toolName.startsWith('mcp__')) return null;
   const file = toolInput.file_path ?? toolInput.notebook_path ?? toolInput.path;
   return typeof file === 'string' && isSecretPath(file) ? 'this file usually contains secrets' : null;
